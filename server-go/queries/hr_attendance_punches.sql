@@ -13,11 +13,16 @@ WHERE employee_id = $1 AND work_date = $2
 ORDER BY punched_at;
 
 -- name: GetShiftHoursForEmployeeDate :one
--- The rostered shift's segments for an employee on a date (no row = not rostered).
+-- The segments of the shift an employee is judged against on a date: the shift
+-- a correction says they actually served (attendance_records.served_shift_id),
+-- else the rostered one. No row = neither, i.e. not rostered.
 SELECT sd.start1, sd.end1, sd.start2, sd.end2
-FROM shift_assignments sa
-JOIN shift_definitions sd ON sd.id = sa.shift_id
-WHERE sa.employee_id = $1 AND sa.date = $2;
+FROM shift_definitions sd
+WHERE sd.id = COALESCE(
+  (SELECT ar.served_shift_id FROM attendance_records ar
+   WHERE ar.employee_id = sqlc.arg(employee_id)::uuid AND ar.date = sqlc.arg(date)::date),
+  (SELECT sa.shift_id FROM shift_assignments sa
+   WHERE sa.employee_id = sqlc.arg(employee_id)::uuid AND sa.date = sqlc.arg(date)::date));
 
 -- name: ListApprovedPermissionTypes :many
 SELECT type

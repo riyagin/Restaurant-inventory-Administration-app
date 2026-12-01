@@ -28,6 +28,8 @@ func StateFromRecord(rec *db.AttendanceRecord) *AttendanceState {
 		IsLeavePunch:       rec.IsLeavePunch,
 		ExcusedBy:          textVal(rec.ExcusedBy),
 		ReviewResolved:     rec.ReviewResolved,
+		ServedShift:        rec.ServedShiftID.Valid,
+		IsBackfill:         rec.IsBackfill,
 	}
 	if rec.Date.Valid {
 		s.Date = rec.Date.Time

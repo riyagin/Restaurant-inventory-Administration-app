@@ -139,3 +139,20 @@ RETURNING id, employee_id, period_month, score;
 SELECT id, employee_id, period_month, score
 FROM performance_scores
 WHERE employee_id = $1 AND period_month = $2;
+
+-- ── Score overrides (migration 096, superuser backfill) ─────────────────────
+
+-- name: GetPerformanceScoreOverride :one
+SELECT employee_id, period_month, score, note, set_by, set_at
+FROM performance_score_overrides
+WHERE employee_id = $1 AND period_month = $2;
+
+-- name: UpsertPerformanceScoreOverride :exec
+INSERT INTO performance_score_overrides (employee_id, period_month, score, note, set_by, set_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (employee_id, period_month) DO UPDATE
+SET score = EXCLUDED.score, note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = now();
+
+-- name: DeletePerformanceScoreOverride :exec
+DELETE FROM performance_score_overrides
+WHERE employee_id = $1 AND period_month = $2;

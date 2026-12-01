@@ -1,13 +1,17 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  getLeaveRequests, cancelLeaveRequest, getLeaveTypes,
-  getOvertimeRequests, createOvertimeRequest, cancelOvertimeRequest,
-  getAttendancePermissions, createAttendancePermission, cancelAttendancePermission,
-  getEmployees, getBranches,
+  getHRRequests, getLeaveTypes,
+  createOvertimeRequest, cancelOvertimeRequest,
+  createAttendancePermission, cancelAttendancePermission,
+  getBranches,
 } from '../../api';
-import { todayLocal, submitLeaveRequest } from './leaveRules';
+import Pagination from '../../components/Pagination';
+import SearchBox from '../../components/SearchBox';
+import EmployeePicker from '../../components/EmployeePicker';
+import { normRequest, useDebounced, PAGE_SIZE } from './requestRows';
+import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom } from './leaveRules';
 import { isBranchOperator } from '../../roles';
-import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField } from './LeaveRuleWidgets';
+import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField, CancelFromField } from './LeaveRuleWidgets';
 
 // ── shared status styling ─────────────────────────────────────────────────────
 const STATUS_LABELS = { pending: 'Menunggu', approved: 'Disetujui', rejected: 'Ditolak', cancelled: 'Dibatalkan' };
@@ -30,9 +34,7 @@ const PERMIT_TYPES = [
   { value: 'off_site',        label: 'Dinas Luar',       hint: 'Bekerja di luar tempat kerja (antar barang, urusan kantor, cabang lain): tidak dinilai terlambat/pulang awal/lupa absen; tanpa absen pun tetap hadir.' },
 ];
 
-const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
 const todayStr = todayLocal;
-const monthOf = (d) => (d ? new Date(d).toISOString().slice(0, 7) : '');
 
 function StatusChip({ status }) {
   const c = STATUS_COLORS[status] || STATUS_COLORS.cancelled;
@@ -43,54 +45,21 @@ function TypeBadge({ type }) {
   return <span style={{ background: m.bg, color: m.color, padding: '0.15rem 0.55rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem' }}>{m.label}</span>;
 }
 
-// Normalize a leave request into the unified row shape.
-function normLeave(rq) {
-  return {
-    key: `leave-${rq.id}`, id: rq.id, type: 'leave',
-    employee_name: rq.employee_name, employee_code: rq.employee_code,
-    branch_id: rq.branch_id ?? null,
-    sortDate: rq.start_date,
-    periodLabel: `${fmtDate(rq.start_date)} – ${fmtDate(rq.end_date)}`,
-    detail: `${rq.day_count} hari`,
-    subtitle: rq.leave_type_name + (rq.is_paid === false ? ' (tanpa gaji)' : ''),
-    status: rq.status,
-    is_backdated: rq.is_backdated,
-  };
-}
-function normOvertime(o) {
-  return {
-    key: `ot-${o.id}`, id: o.id, type: 'overtime',
-    employee_name: o.employee_name, employee_code: o.employee_code,
-    branch_id: o.branch_id ?? null,
-    sortDate: o.date,
-    periodLabel: fmtDate(o.date),
-    detail: `${Number(o.hours).toFixed(1)} jam`,
-    subtitle: o.reason || '—',
-    status: o.status,
-  };
-}
-
-function normPermission(p) {
-  return {
-    key: `perm-${p.id}`, id: p.id, type: 'permission',
-    employee_name: p.employee_name, employee_code: p.employee_code,
-    branch_id: p.branch_id ?? null,
-    sortDate: p.date,
-    periodLabel: fmtDate(p.date),
-    detail: p.type_label,
-    subtitle: p.reason,
-    status: p.status,
-    is_backdated: p.is_backdated,
-  };
-}
-
 export default function Requests() {
   const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [branches, setBranches] = useState([]);
 
-  const [filters, setFilters] = useState({ type: '', status: '', branch_id: '', month: '' });
+  const [filters, setFiltersRaw] = useState({ type: '', status: '', branch_id: '', month: '' });
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim());
+  const [page, setPage] = useState(1);
+  // Any filter change starts again from page 1.
+  const setFilters = (f) => { setFiltersRaw(f); setPage(1); };
+  const [prevQ, setPrevQ] = useState(q);
+  if (q !== prevQ) { setPrevQ(q); setPage(1); }
   const [showAjukan, setShowAjukan] = useState(false);
   const [createType, setCreateType] = useState(null); // 'leave' | 'overtime'
   const [cancelTarget, setCancelTarget] = useState(null);
@@ -99,39 +68,38 @@ export default function Requests() {
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    const shared = {};
-    if (filters.status) shared.status = filters.status;
-    if (filters.branch_id) shared.branch_id = filters.branch_id;
+    const params = {
+      types: filters.type || 'leave,overtime,permission',
+      sort: 'desc', page, limit: PAGE_SIZE,
+    };
+    if (filters.status) params.status = filters.status;
+    if (filters.branch_id) params.branch_id = filters.branch_id;
+    if (filters.month) params.month = filters.month;
+    if (q) params.q = q;
     try {
-      const want = (t) => !filters.type || filters.type === t;
-      const none = Promise.resolve({ data: [] });
-      const [lv, ot, pm] = await Promise.all([
-        want('leave') ? getLeaveRequests(shared).catch(() => ({ data: [] })) : none,
-        want('overtime') ? getOvertimeRequests(shared).catch(() => ({ data: [] })) : none,
-        want('permission') ? getAttendancePermissions(shared).catch(() => ({ data: [] })) : none,
-      ]);
-      let merged = [
-        ...(Array.isArray(lv.data) ? lv.data : []).map(normLeave),
-        ...(Array.isArray(ot.data) ? ot.data : []).map(normOvertime),
-        ...(Array.isArray(pm.data) ? pm.data : []).map(normPermission),
-      ];
-      if (filters.month) merged = merged.filter(r => monthOf(r.sortDate) === filters.month);
-      merged.sort((a, b) => new Date(b.sortDate) - new Date(a.sortDate));
-      setRows(merged);
+      const { data } = await getHRRequests(params);
+      setRows((data.data || []).map(normRequest));
+      setTotal(data.total || 0);
     } catch {
       setError('Gagal memuat pengajuan');
-      setRows([]);
+      setRows([]); setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, q, page]);
+
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   useEffect(() => { load(); }, [load]);
 
-  const doCancel = async (note) => {
+  const doCancel = async (note, cancelFrom) => {
     const t = cancelTarget;
-    const fn = { leave: cancelLeaveRequest, overtime: cancelOvertimeRequest, permission: cancelAttendancePermission }[t.type];
-    await fn(t.id, note);
+    const fn = {
+      leave: (id, n) => cancelLeave(id, n, cancelFrom),
+      overtime: cancelOvertimeRequest, permission: cancelAttendancePermission,
+    }[t.type];
+    const r = await fn(t.id, note);
+    if (r === null) return false; // backed out of the backdate prompt
     setCancelTarget(null);
     load();
   };
@@ -139,7 +107,7 @@ export default function Requests() {
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <h2 style={{ margin: 0 }}>Pengajuan</h2>
+        <h2 style={{ margin: 0 }}>Pengajuan{!loading && <span style={{ fontSize: '0.85rem', fontWeight: 400, color: '#667', marginLeft: '0.6rem' }}>{total} pengajuan</span>}</h2>
         <div style={{ position: 'relative' }}>
           <button className="btn btn-primary" onClick={() => setShowAjukan(v => !v)}>+ Ajukan ▾</button>
           {showAjukan && (
@@ -156,6 +124,7 @@ export default function Requests() {
 
       {/* Filters */}
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+        <SearchBox value={search} onChange={setSearch} />
         <select value={filters.type} onChange={e => setFilters({ ...filters, type: e.target.value })} style={{ ...inp, width: 'auto', margin: 0 }}>
           <option value="">Semua jenis</option>
           <option value="leave">Libur</option>
@@ -188,7 +157,7 @@ export default function Requests() {
           </thead>
           <tbody>
             {loading && <tr><td colSpan={7} style={emptyCell}>Memuat…</td></tr>}
-            {!loading && rows.length === 0 && <tr><td colSpan={7} style={emptyCell}>Tidak ada pengajuan.</td></tr>}
+            {!loading && rows.length === 0 && <tr><td colSpan={7} style={emptyCell}>{q ? `Tidak ada pengajuan yang cocok dengan "${q}".` : 'Tidak ada pengajuan.'}</td></tr>}
             {!loading && rows.map(r => (
               <tr key={r.key}>
                 <td><TypeBadge type={r.type} /></td>
@@ -206,6 +175,7 @@ export default function Requests() {
             ))}
           </tbody>
         </table>
+        <Pagination page={page} totalPages={totalPages} total={total} limit={PAGE_SIZE} onChange={setPage} />
       </div>
 
       {createType === 'leave' && <LeaveCreateModal onClose={() => setCreateType(null)} onSaved={() => { setCreateType(null); load(); }} />}
@@ -218,14 +188,12 @@ export default function Requests() {
 
 // ── Leave create modal (with quota preview) ──────────────────────────────────
 function LeaveCreateModal({ onClose, onSaved }) {
-  const [employees, setEmployees] = useState([]);
   const [types, setTypes] = useState([]);
   const [form, setForm] = useState({ employee_id: '', leave_type_id: '', start_date: todayStr(), end_date: todayStr(), reason: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
     getLeaveTypes({ active: 1 }).then(r => setTypes(r.data || [])).catch(() => setTypes([]));
   }, []);
 
@@ -255,10 +223,7 @@ function LeaveCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <select value={form.employee_id} onChange={e => setForm({ ...form, employee_id: e.target.value })} style={inp}>
-          <option value="">— Pilih karyawan —</option>
-          {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-        </select>
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
 
         <label style={lbl}>Jenis Libur</label>
         <select value={form.leave_type_id} onChange={e => setForm({ ...form, leave_type_id: e.target.value })} style={inp}>
@@ -302,14 +267,9 @@ function LeaveCreateModal({ onClose, onSaved }) {
 
 // ── Overtime create modal ────────────────────────────────────────────────────
 function OvertimeCreateModal({ onClose, onSaved }) {
-  const [employees, setEmployees] = useState([]);
   const [form, setForm] = useState({ employee_id: '', date: todayStr(), hours: '', reason: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
-  }, []);
 
   const submit = async () => {
     setError('');
@@ -329,10 +289,7 @@ function OvertimeCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <select value={form.employee_id} onChange={e => setForm({ ...form, employee_id: e.target.value })} style={inp}>
-          <option value="">— Pilih karyawan —</option>
-          {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-        </select>
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
 
         <label style={lbl}>Tanggal Lembur</label>
         <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} style={inp} />
@@ -355,14 +312,9 @@ function OvertimeCreateModal({ onClose, onSaved }) {
 
 // ── Attendance permit create modal ───────────────────────────────────────────
 function PermissionCreateModal({ onClose, onSaved }) {
-  const [employees, setEmployees] = useState([]);
   const [form, setForm] = useState({ employee_id: '', date: todayStr(), type: 'late_arrival', reason: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-
-  useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
-  }, []);
 
   const meta = PERMIT_TYPES.find(t => t.value === form.type);
   const backdated = form.date && form.date < todayStr();
@@ -385,10 +337,7 @@ function PermissionCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <select value={form.employee_id} onChange={e => setForm({ ...form, employee_id: e.target.value })} style={inp}>
-          <option value="">— Pilih karyawan —</option>
-          {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-        </select>
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
 
         <label style={lbl}>Jenis Izin</label>
         <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} style={inp}>
@@ -422,10 +371,12 @@ function CancelModal({ target, onClose, onDone }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pickCancelFrom = target.type === 'leave' && target.status === 'approved';
+  const [cancelFrom, setCancelFrom] = useState(() => pickCancelFrom ? defaultCancelFrom(target.start_date, target.end_date) : '');
 
   const run = async () => {
     setBusy(true); setError('');
-    try { await onDone(note); }
+    try { if (await onDone(note, cancelFrom) === false) setBusy(false); }
     catch (err) { setError(err?.response?.data?.error || 'Gagal membatalkan.'); setBusy(false); }
   };
 
@@ -436,6 +387,9 @@ function CancelModal({ target, onClose, onDone }) {
         <p style={{ fontSize: '0.9rem', color: '#445' }}>
           {TYPE_META[target.type].label} — {target.employee_name}<br />{target.periodLabel} ({target.detail})
         </p>
+        {pickCancelFrom && (
+          <CancelFromField startDate={target.start_date} endDate={target.end_date} value={cancelFrom} onChange={setCancelFrom} />
+        )}
         {error && <div style={errBox}>{error}</div>}
         <label style={lbl}>Catatan (opsional)</label>
         <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} style={{ ...inp, resize: 'vertical' }} />

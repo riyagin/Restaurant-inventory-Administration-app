@@ -429,11 +429,24 @@ func RecomputeScore(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUID
 	if err != nil {
 		return err
 	}
+	score := int32(ComputeScore(int(total)))
+
+	// A superuser's historical override (migration 096) wins over the points:
+	// the month predates the system, so its violations are not the record.
+	ov, err := qtx.GetPerformanceScoreOverride(ctx, &db.GetPerformanceScoreOverrideParams{
+		EmployeeID: employeeID, PeriodMonth: monthStart,
+	})
+	switch {
+	case err == nil:
+		score = ov.Score
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
 
 	_, err = qtx.UpsertPerformanceScore(ctx, &db.UpsertPerformanceScoreParams{
 		EmployeeID:  employeeID,
 		PeriodMonth: monthStart,
-		Score:       int32(ComputeScore(int(total))),
+		Score:       score,
 	})
 	return err
 }

@@ -633,6 +633,26 @@ func (q *Queries) ListOverlappingRequests(ctx context.Context, arg *ListOverlapp
 	return items, nil
 }
 
+const releaseLeaveAttendance = `-- name: ReleaseLeaveAttendance :execrows
+UPDATE attendance_records SET status = 'absent'
+WHERE employee_id = $1 AND date = $2 AND status = 'leave'
+`
+
+type ReleaseLeaveAttendanceParams struct {
+	EmployeeID pgtype.UUID `json:"employee_id"`
+	Date       pgtype.Date `json:"date"`
+}
+
+// Turns a cancelled leave day back into an ordinary day; the caller then
+// rebuilds it from punches (present) or leaves it absent.
+func (q *Queries) ReleaseLeaveAttendance(ctx context.Context, arg *ReleaseLeaveAttendanceParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseLeaveAttendance, arg.EmployeeID, arg.Date)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setLeaveBalanceQuota = `-- name: SetLeaveBalanceQuota :one
 UPDATE leave_balances
 SET quota_days = $1
@@ -723,6 +743,43 @@ func (q *Queries) SetLeaveTypeActive(ctx context.Context, arg *SetLeaveTypeActiv
 		&i.UsesQuota,
 		&i.IsActive,
 		&i.RequiresDoctorNote,
+	)
+	return &i, err
+}
+
+const shortenLeaveRequest = `-- name: ShortenLeaveRequest :one
+UPDATE leave_requests
+SET end_date = $1, day_count = $2
+WHERE id = $3
+RETURNING id, employee_id, leave_type_id, start_date, end_date, day_count, reason, status, decided_by, decided_at, decision_note, created_by, created_at, is_backdated, has_doctor_note
+`
+
+type ShortenLeaveRequestParams struct {
+	EndDate  pgtype.Date `json:"end_date"`
+	DayCount int32       `json:"day_count"`
+	ID       pgtype.UUID `json:"id"`
+}
+
+// A cancellation that starts after the first day keeps the days already taken.
+func (q *Queries) ShortenLeaveRequest(ctx context.Context, arg *ShortenLeaveRequestParams) (*LeaveRequest, error) {
+	row := q.db.QueryRow(ctx, shortenLeaveRequest, arg.EndDate, arg.DayCount, arg.ID)
+	var i LeaveRequest
+	err := row.Scan(
+		&i.ID,
+		&i.EmployeeID,
+		&i.LeaveTypeID,
+		&i.StartDate,
+		&i.EndDate,
+		&i.DayCount,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionNote,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.IsBackdated,
+		&i.HasDoctorNote,
 	)
 	return &i, err
 }

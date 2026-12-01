@@ -90,6 +90,33 @@ func (q *Queries) CreatePublicHoliday(ctx context.Context, arg *CreatePublicHoli
 	return &i, err
 }
 
+const deleteAbsentBeforeJoinDate = `-- name: DeleteAbsentBeforeJoinDate :execrows
+DELETE FROM attendance_records ar
+USING employees e
+WHERE e.id = ar.employee_id
+  AND ar.status = 'absent'
+  AND ar.date < e.join_date
+  AND ar.date >= $1 AND ar.date <= $2
+  AND ar.check_in IS NULL AND ar.check_out IS NULL
+  AND NOT EXISTS (SELECT 1 FROM performance_violations v WHERE v.attendance_record_id = ar.id)
+`
+
+type DeleteAbsentBeforeJoinDateParams struct {
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+}
+
+// An 'absent' day before the employee's join date is not an absence (it was
+// written before ReconcileAbsent checked the join date). Only punch-less rows
+// nothing references are removed; run after the range's auto violations are gone.
+func (q *Queries) DeleteAbsentBeforeJoinDate(ctx context.Context, arg *DeleteAbsentBeforeJoinDateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAbsentBeforeJoinDate, arg.FromDate, arg.ToDate)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteAttendanceDevice = `-- name: DeleteAttendanceDevice :exec
 DELETE FROM attendance_devices WHERE id = $1
 `
@@ -143,7 +170,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 FROM attendance_records
 WHERE employee_id = $1 AND date = $2
 `
@@ -182,6 +209,8 @@ func (q *Queries) GetAttendanceRecordByEmployeeDate(ctx context.Context, arg *Ge
 		&i.IsLeavePunch,
 		&i.ExcusedBy,
 		&i.ReviewResolved,
+		&i.ServedShiftID,
+		&i.IsBackfill,
 	)
 	return &i, err
 }
@@ -191,7 +220,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 FROM attendance_records
 WHERE id = $1
 `
@@ -224,6 +253,8 @@ func (q *Queries) GetAttendanceRecordByID(ctx context.Context, id pgtype.UUID) (
 		&i.IsLeavePunch,
 		&i.ExcusedBy,
 		&i.ReviewResolved,
+		&i.ServedShiftID,
+		&i.IsBackfill,
 	)
 	return &i, err
 }
@@ -313,7 +344,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 `
 
 type InsertAttendanceRecordParams struct {
@@ -392,6 +423,8 @@ func (q *Queries) InsertAttendanceRecord(ctx context.Context, arg *InsertAttenda
 		&i.IsLeavePunch,
 		&i.ExcusedBy,
 		&i.ReviewResolved,
+		&i.ServedShiftID,
+		&i.IsBackfill,
 	)
 	return &i, err
 }
@@ -408,7 +441,7 @@ func (q *Queries) IsPublicHoliday(ctx context.Context, date pgtype.Date) (bool, 
 }
 
 const listActiveEmployeesForReconcile = `-- name: ListActiveEmployeesForReconcile :many
-SELECT id, employee_code, full_name, branch_id
+SELECT id, employee_code, full_name, branch_id, join_date
 FROM employees
 WHERE status = 'active'
 `
@@ -418,6 +451,7 @@ type ListActiveEmployeesForReconcileRow struct {
 	EmployeeCode string      `json:"employee_code"`
 	FullName     string      `json:"full_name"`
 	BranchID     pgtype.UUID `json:"branch_id"`
+	JoinDate     pgtype.Date `json:"join_date"`
 }
 
 func (q *Queries) ListActiveEmployeesForReconcile(ctx context.Context) ([]*ListActiveEmployeesForReconcileRow, error) {
@@ -434,6 +468,7 @@ func (q *Queries) ListActiveEmployeesForReconcile(ctx context.Context) ([]*ListA
 			&i.EmployeeCode,
 			&i.FullName,
 			&i.BranchID,
+			&i.JoinDate,
 		); err != nil {
 			return nil, err
 		}
@@ -677,6 +712,22 @@ func (q *Queries) SetAttendanceDeviceActive(ctx context.Context, arg *SetAttenda
 	return &i, err
 }
 
+const setAttendanceServedShift = `-- name: SetAttendanceServedShift :exec
+UPDATE attendance_records SET served_shift_id = $1
+WHERE id = $2
+`
+
+type SetAttendanceServedShiftParams struct {
+	ServedShiftID pgtype.UUID `json:"served_shift_id"`
+	ID            pgtype.UUID `json:"id"`
+}
+
+// The shift an employee actually worked that day (NULL = the rostered one).
+func (q *Queries) SetAttendanceServedShift(ctx context.Context, arg *SetAttendanceServedShiftParams) error {
+	_, err := q.db.Exec(ctx, setAttendanceServedShift, arg.ServedShiftID, arg.ID)
+	return err
+}
+
 const touchAttendanceDevice = `-- name: TouchAttendanceDevice :exec
 UPDATE attendance_devices SET last_seen_at = now() WHERE id = $1
 `
@@ -715,7 +766,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 `
 
 type UpdateAttendanceRecordParams struct {
@@ -792,6 +843,8 @@ func (q *Queries) UpdateAttendanceRecord(ctx context.Context, arg *UpdateAttenda
 		&i.IsLeavePunch,
 		&i.ExcusedBy,
 		&i.ReviewResolved,
+		&i.ServedShiftID,
+		&i.IsBackfill,
 	)
 	return &i, err
 }

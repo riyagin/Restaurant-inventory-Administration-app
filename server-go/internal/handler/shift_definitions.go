@@ -278,7 +278,8 @@ func (h *ShiftHandler) DeleteShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var refs int
-	if err := h.pool.QueryRow(ctx, `SELECT count(*) FROM shift_assignments WHERE shift_id = $1`, id).Scan(&refs); err != nil {
+	if err := h.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM shift_assignments WHERE shift_id = $1)
+		      + (SELECT count(*) FROM attendance_records WHERE served_shift_id = $1)`, id).Scan(&refs); err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memeriksa penggunaan shift")
 		return
 	}

@@ -33,6 +33,13 @@ type deviceTodayEntry struct {
 	IsLate           bool `json:"is_late"`
 	LateMinutes      int  `json:"late_minutes"`
 	IsEarlyLeave     bool `json:"is_early_leave"`
+	// The day's roster (shared with the web roster view, service.LoadRoster):
+	// shift nil = not rostered; division = the assignment's override, else home.
+	Shift          *service.RosterShift    `json:"shift"`
+	Division       *service.RosterDivision `json:"division"`
+	Arrival        string                  `json:"arrival"` // service.Arrival*
+	MinutesOverdue int                     `json:"minutes_overdue"`
+	LeaveTypeName  *string                 `json:"leave_type_name"`
 }
 
 // Today — GET /api/hr/attendance/device/today
@@ -79,9 +86,12 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 		       (SELECT p.time_source FROM attendance_punches p
 		        WHERE p.employee_id = r.id AND p.punched_at = ar.check_in LIMIT 1),
 		       (SELECT p.time_source FROM attendance_punches p
-		        WHERE p.employee_id = r.id AND p.punched_at = ar.check_out LIMIT 1)
+		        WHERE p.employee_id = r.id AND p.punched_at = ar.check_out LIMIT 1),
+		       sd.id::text, sd.code, sd.name, sd.start1, COALESCE(sd.end2, sd.end1), sd.color,
+		       dv.id::text, dv.name, lv.name,
+		       EXISTS (SELECT 1 FROM public_holidays ph WHERE ph.date = $3)
 		FROM roster r
-		LEFT JOIN attendance_records ar ON ar.employee_id = r.id AND ar.date = $3
+		JOIN employees e ON e.id = r.id`+service.BindRosterDate(service.RosterDayJoins, "$3")+`
 		ORDER BY r.is_visitor, r.full_name`, dev.BranchID, dev.DeviceID, pgToday)
 	if err != nil {
 		log.Printf("attendance device today: query failed: %v", err)
@@ -99,10 +109,17 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 			checkIn, checkOut     pgtype.Timestamptz
 			inTS, outTS           pgtype.Text
 			lateMin               int32
+			shID, shCode, shName  pgtype.Text
+			shColor, dvID, dvName pgtype.Text
+			leaveName             pgtype.Text
+			shStart, shEnd        pgtype.Time
+			holiday               bool
 		)
 		if err := rows.Scan(&e.EmployeeCode, &e.FullName, &photo, &e.IsVisitor, &facePhoto,
 			&status, &checkIn, &checkOut, &inSrc, &outSrc,
-			&e.IsLate, &lateMin, &e.IsEarlyLeave, &inTS, &outTS); err != nil {
+			&e.IsLate, &lateMin, &e.IsEarlyLeave, &inTS, &outTS,
+			&shID, &shCode, &shName, &shStart, &shEnd, &shColor, &dvID, &dvName, &leaveName,
+			&holiday); err != nil {
 			log.Printf("attendance device today: scan failed: %v", err)
 			respondError(w, http.StatusInternalServerError, "gagal mengambil kehadiran hari ini")
 			return
@@ -118,6 +135,21 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 		e.CheckIn, e.CheckOut = tsString(tsPtr(checkIn)), tsString(tsPtr(checkOut))
 		e.CheckInVerified = slotVerified(checkIn, inSrc, inTS)
 		e.CheckOutVerified = slotVerified(checkOut, outSrc, outTS)
+		var start *time.Time
+		if shID.Valid {
+			e.Shift = &service.RosterShift{ID: shID.String, Code: shCode.String, Name: shName.String,
+				Start: service.FormatClock(shStart), End: service.FormatClock(shEnd), Color: shColor.String}
+			start = service.ShiftStartOn(today, shStart)
+		}
+		if dvID.Valid {
+			e.Division = &service.RosterDivision{ID: dvID.String, Name: dvName.String}
+		}
+		e.LeaveTypeName = textPtr(leaveName)
+		e.Arrival = service.ArrivalState(checkIn.Valid || status.String == "present", status.String,
+			leaveName.Valid, holiday, start, now)
+		if e.Arrival == service.ArrivalNotArrived {
+			e.MinutesOverdue = int(now.Sub(*start).Minutes())
+		}
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {

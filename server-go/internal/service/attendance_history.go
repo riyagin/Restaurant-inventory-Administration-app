@@ -97,7 +97,7 @@ func GetAttendanceHistory(ctx context.Context, conn db.DBTX, q *db.Queries, empl
 		FROM generate_series($2::date, $3::date, interval '1 day') d
 		LEFT JOIN attendance_records ar ON ar.employee_id = $1 AND ar.date = d::date
 		LEFT JOIN shift_assignments sa ON sa.employee_id = $1 AND sa.date = d::date
-		LEFT JOIN shift_definitions sd ON sd.id = sa.shift_id
+		LEFT JOIN shift_definitions sd ON sd.id = COALESCE(ar.served_shift_id, sa.shift_id)
 		LEFT JOIN LATERAL (
 		  SELECT lt.name FROM leave_requests lr
 		  JOIN leave_types lt ON lt.id = lr.leave_type_id

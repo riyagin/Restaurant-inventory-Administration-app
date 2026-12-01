@@ -82,6 +82,14 @@ type AttendanceState struct {
 	ExcusedBy string
 	// ReviewResolved: a manager reviewed this flagged day and kept it as is.
 	ReviewResolved bool
+	// ServedShift: a correction recorded that the employee worked a different
+	// shift than rostered (attendance_records.served_shift_id), agreed with the
+	// manager. The schedule already measures the day against that shift; on top
+	// of that the day is recorded as fine — see ExcuseServedShift.
+	ServedShift bool
+	// IsBackfill marks a day a superuser entered from historical data
+	// (attendance_records.is_backfill, migration 096) — see ExcuseBackfill.
+	IsBackfill bool
 }
 
 // dayMinutes measures t in minutes from the WIB midnight that starts the record's

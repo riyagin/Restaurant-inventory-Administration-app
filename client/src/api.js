@@ -558,6 +558,9 @@ export const confirmHrImport           = (data) => api.post('/hr/import/confirm'
 
 // ── HR: Absensi / Kehadiran ─────────────────────────────────────────────────
 export const getAttendance        = (params) => api.get('/hr/attendance', { params });
+// Every active employee with the day's shift, division and arrival state
+// (not_arrived | upcoming | arrived | leave | holiday | no_shift). { date?, branch_id? }
+export const getAttendanceRoster  = (params) => api.get('/hr/attendance/roster', { params });
 export const updateAttendance     = (id, data) => api.put(`/hr/attendance/${id}`, data);
 export const reconcileAttendance  = (date) => api.post('/hr/attendance/reconcile', null, { params: { date } });
 
@@ -568,6 +571,11 @@ export const clearAttendanceHalfDay = (id) => api.delete(`/hr/attendance/${id}/h
 // Present-without-scan correction (came to work but forgot to check in and out)
 export const markAttendanceNoPunch  = (id, data) => api.post(`/hr/attendance/${id}/present-no-punch`, data);
 export const clearAttendanceNoPunch = (id) => api.delete(`/hr/attendance/${id}/present-no-punch`);
+// Ganti shift: the employee worked another shift than rostered (agreed with the
+// manager); the day is judged against it and recorded with no penalty.
+export const getAttendanceShiftOptions = (id) => api.get(`/hr/attendance/${id}/shift-options`);
+export const setAttendanceServedShift  = (id, data) => api.post(`/hr/attendance/${id}/served-shift`, data);
+export const clearAttendanceServedShift = (id) => api.delete(`/hr/attendance/${id}/served-shift`);
 
 export const parseFingerprintImport   = (formData) => api.post('/hr/attendance/fingerprint-import/parse', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 export const confirmFingerprintImport = (formData) => api.post('/hr/attendance/fingerprint-import/confirm', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -617,6 +625,10 @@ export const resetAutoViolations        = (from, to) => api.delete('/hr/performa
 // Penyesuaian Evaluasi: dry-run a month's re-evaluation, then apply it
 export const getEvaluationAdjustments   = (month) => api.get('/hr/performance/adjustments', { params: { month } });
 export const applyEvaluationAdjustments = (month) => api.post('/hr/performance/adjustments/apply', null, { params: { month } });
+// Data Historis (superuser only): backfill pre-system attendance and month scores.
+export const getBackfillMonth     = (params) => api.get('/hr/backfill', { params });
+export const previewBackfill      = (data)   => api.post('/hr/backfill/preview', data);
+export const applyBackfill        = (data)   => api.post('/hr/backfill/apply', data);
 
 // Service Charge pot per branch per month (set before evaluation; payroll pays the shares)
 export const getServiceCharge          = (params) => api.get('/hr/service-charge', { params });
@@ -656,12 +668,18 @@ export const approveShiftChange   = (id, note) => api.post(`/hr/shift-change-req
 export const rejectShiftChange    = (id, note) => api.post(`/hr/shift-change-requests/${id}/reject`, { note });
 export const updateEmployeeShiftProfile = (id, data) => api.put(`/hr/employees/${id}/shift-profile`, data);
 
+// Merged leave / overtime / permit / shift requests, paginated + searchable:
+// { types: 'leave,overtime', status, branch_id, month, q, sort: 'asc'|'desc', page, limit }
+// → { data, page, limit, total }
+export const getHRRequests        = (params) => api.get('/hr/requests', { params });
+
 // Leave requests
 export const getLeaveRequests     = (params) => api.get('/hr/leave-requests', { params });
 export const createLeaveRequest   = (data) => api.post('/hr/leave-requests', data);
 export const approveLeaveRequest  = (id, note) => api.post(`/hr/leave-requests/${id}/approve`, { note });
 export const rejectLeaveRequest   = (id, note) => api.post(`/hr/leave-requests/${id}/reject`, { note });
-export const cancelLeaveRequest   = (id, note) => api.post(`/hr/leave-requests/${id}/cancel`, { note });
+// opts: { cancel_from: 'YYYY-MM-DD', confirm_backdated: bool } — see cancelLeave in leaveRules.js
+export const cancelLeaveRequest   = (id, note, opts = {}) => api.post(`/hr/leave-requests/${id}/cancel`, { note, ...opts });
 export const setLeaveDoctorNote   = (id, hasDoctorNote) => api.put(`/hr/leave-requests/${id}/doctor-note`, { has_doctor_note: hasDoctorNote });
 export const bulkApproveLeaveRequests = (ids, note) => api.post('/hr/leave-requests/bulk-approve', { ids, note });
 export const bulkRejectLeaveRequests  = (ids, note) => api.post('/hr/leave-requests/bulk-reject', { ids, note });

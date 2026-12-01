@@ -54,6 +54,15 @@ func ReevaluateRange(ctx context.Context, qtx *db.Queries, from, to time.Time) e
 	}); err != nil {
 		return err
 	}
+	// Absences recorded before the employee joined (written before
+	// ReconcileAbsent checked the join date) are not absences: remove them, as
+	// long as they hold no punch and nothing else points at them.
+	if _, err := qtx.DeleteAbsentBeforeJoinDate(ctx, &db.DeleteAbsentBeforeJoinDateParams{
+		FromDate: pgtype.Date{Time: from, Valid: true},
+		ToDate:   pgtype.Date{Time: to, Valid: true},
+	}); err != nil {
+		return err
+	}
 	reconcileTo := to
 	if y := TodayWIB().AddDate(0, 0, -1); reconcileTo.After(y) {
 		reconcileTo = y

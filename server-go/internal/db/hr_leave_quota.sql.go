@@ -11,18 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteLeaveQuotaUsageAfter = `-- name: DeleteLeaveQuotaUsageAfter :exec
+const deleteLeaveQuotaUsageFrom = `-- name: DeleteLeaveQuotaUsageFrom :exec
 DELETE FROM leave_quota_usage
-WHERE leave_request_id = $1 AND date > $2
+WHERE leave_request_id = $1 AND date >= $2
 `
 
-type DeleteLeaveQuotaUsageAfterParams struct {
+type DeleteLeaveQuotaUsageFromParams struct {
 	LeaveRequestID pgtype.UUID `json:"leave_request_id"`
-	Date           pgtype.Date `json:"date"`
+	FromDate       pgtype.Date `json:"from_date"`
 }
 
-func (q *Queries) DeleteLeaveQuotaUsageAfter(ctx context.Context, arg *DeleteLeaveQuotaUsageAfterParams) error {
-	_, err := q.db.Exec(ctx, deleteLeaveQuotaUsageAfter, arg.LeaveRequestID, arg.Date)
+// Refunds a cancelled leave's allowance for every day on or after from_date.
+func (q *Queries) DeleteLeaveQuotaUsageFrom(ctx context.Context, arg *DeleteLeaveQuotaUsageFromParams) error {
+	_, err := q.db.Exec(ctx, deleteLeaveQuotaUsageFrom, arg.LeaveRequestID, arg.FromDate)
 	return err
 }
 

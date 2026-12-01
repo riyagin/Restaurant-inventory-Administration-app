@@ -197,7 +197,45 @@ func ComputeDay(ctx context.Context, q *db.Queries, employeeID pgtype.UUID, s *A
 		return err
 	}
 	ApplyPermissions(s, perms)
+	ExcuseServedShift(s)
+	ExcuseBackfill(s)
 	return nil
+}
+
+// ExcuseBackfill keeps a historical present day clean. A day a superuser
+// backfilled as present (from records kept before the attendance system was in
+// use) has no punch times by nature, so it is not a "forgot to scan" day: the
+// no_punch flag, which would cost points, is cleared. Once real punches exist
+// the normal flags apply to them.
+func ExcuseBackfill(s *AttendanceState) {
+	if s.IsBackfill && s.Status == "present" && s.CheckIn == nil && s.CheckOut == nil {
+		s.IsNoPunch = false
+	}
+}
+
+// ExcuseServedShift records a served-shift day as fine. The employee worked a
+// different shift than rostered, told the manager / staff in charge, and did
+// the whole of it: the day is present and carries no late, early-leave,
+// missing-punch or half-day mark, so it costs neither pay nor points. Leave and
+// public-holiday days are left as they are. It runs after ApplyPermissions on
+// every recompute, so a rebuild from the punch log cannot bring a flag back.
+func ExcuseServedShift(s *AttendanceState) {
+	if !s.ServedShift {
+		return
+	}
+	switch s.Status {
+	case "present", "absent", "":
+		s.Status = "present"
+	default:
+		return
+	}
+	s.IsLate, s.LateMinutes = false, 0
+	s.IsEarlyLeave, s.EarlyLeaveMinutes = false, 0
+	s.IsMissingCheckout, s.IsMissingCheckin, s.IsNoPunch = false, false, false
+	s.IsHalfDay, s.HalfDayType, s.HalfDayLostMinutes = false, "", 0
+	if s.ExcusedBy == "late_arrival" || s.ExcusedBy == "early_departure" {
+		s.ExcusedBy = ""
+	}
 }
 
 // ScheduleForEmployee is the employee's home-branch schedule (or the default)

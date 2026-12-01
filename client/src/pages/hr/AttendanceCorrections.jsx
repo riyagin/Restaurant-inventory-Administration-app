@@ -4,6 +4,7 @@ import {
   getAttendance, getBranches,
   setAttendanceHalfDay, clearAttendanceHalfDay,
   markAttendanceNoPunch, clearAttendanceNoPunch,
+  getAttendanceShiftOptions, setAttendanceServedShift, clearAttendanceServedShift,
 } from '../../api';
 import { todayWIB, wibHHMM, wibRFC3339 } from '../../time';
 import { StatusChip, SourceBadge, fmtTime } from './AttendanceDashboard';
@@ -165,6 +166,91 @@ function NoPunchDialog({ record, onClose, onSaved }) {
   );
 }
 
+// ── mark served-a-different-shift dialog (ganti shift) ──────────────────────
+
+const shiftHours = (s) => {
+  const hhmm = (t) => (t || '').slice(0, 5);
+  const first = `${hhmm(s.start1)}–${hhmm(s.end1)}`;
+  return s.start2 ? `${first}, ${hhmm(s.start2)}–${hhmm(s.end2)}` : first;
+};
+
+function ServedShiftDialog({ record, onClose, onSaved }) {
+  const [opts, setOpts] = useState(null);   // { shifts, rostered_shift, served_shift_id }
+  const [shiftId, setShiftId] = useState('');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  useEffect(() => {
+    getAttendanceShiftOptions(record.id)
+      .then(r => setOpts(r.data))
+      .catch(() => setErr('Gagal memuat daftar shift.'));
+  }, [record.id]);
+
+  const rostered = opts?.rostered_shift || null;
+  // The rostered shift is what the day is already judged against; offering it
+  // would be a no-op (the server refuses it too).
+  const choices = (opts?.shifts || []).filter(s => !rostered || s.id !== rostered.id);
+
+  const submit = async () => {
+    if (!shiftId) { setErr('Pilih shift yang dijalani.'); return; }
+    if (!note.trim()) { setErr('Catatan koreksi wajib diisi.'); return; }
+    setSaving(true); setErr('');
+    try {
+      await setAttendanceServedShift(record.id, { shift_id: shiftId, note: note.trim() });
+      onSaved();
+    } catch (e) {
+      setErr(e?.response?.data?.error || 'Gagal menyimpan koreksi ganti shift.');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={overlayStyle} onClick={onClose}>
+      <div className="card" style={{ maxWidth: '460px', width: '100%' }} onClick={e => e.stopPropagation()}>
+        <h3 style={{ marginTop: 0 }}>Tandai Ganti Shift</h3>
+        <p style={{ fontSize: '0.85rem', color: '#666', marginTop: '-0.4rem' }}>
+          {record.full_name} · {fmtDate(record.date)}
+        </p>
+        <div style={{ fontSize: '0.8rem', color: '#666' }}>
+          Karyawan menjalani shift lain dari jadwal, sudah dikomunikasikan ke manajer / penanggung
+          jawab, dan menyelesaikan shift tersebut. Kehadiran dinyatakan <strong>sesuai</strong>:
+          dinilai terhadap shift yang dijalani, tanpa terlambat / pulang awal / lupa absen, tanpa
+          potongan gaji dan tanpa pelanggaran. Jadwal (Rencana Tenaga Kerja) tidak diubah.
+        </div>
+
+        <label style={labelStyle}>Shift Terjadwal</label>
+        <div style={{ fontSize: '0.85rem' }}>
+          {!opts ? '…' : rostered
+            ? <>{rostered.name} <span style={{ color: '#888' }}>({shiftHours(rostered)})</span></>
+            : <span style={{ color: '#888' }}>Tidak ada shift di jadwal</span>}
+        </div>
+
+        <label style={labelStyle}>Shift yang Dijalani <span style={{ color: '#c62828' }}>*</span></label>
+        <select value={shiftId} onChange={e => setShiftId(e.target.value)} style={{ width: '100%' }} disabled={!opts}>
+          <option value="">{opts ? (choices.length ? '— Pilih shift —' : 'Tidak ada shift lain di cabang ini') : 'Memuat…'}</option>
+          {choices.map(s => (
+            <option key={s.id} value={s.id}>{s.name} ({s.code}) · {shiftHours(s)}</option>
+          ))}
+        </select>
+
+        <label style={labelStyle}>Catatan Koreksi <span style={{ color: '#c62828' }}>*</span></label>
+        <textarea value={note} onChange={e => setNote(e.target.value)} rows={3} style={{ width: '100%' }}
+          placeholder="Mis. tukar shift dengan rekan, sudah lapor ke manajer…" />
+
+        {err && <div style={{ color: '#c62828', fontSize: '0.82rem', marginTop: '0.5rem' }}>{err}</div>}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+          <button className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
+          <button className="btn btn-primary" onClick={submit} disabled={saving || !opts}>
+            {saving ? 'Menyimpan…' : 'Simpan'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const overlayStyle = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.4)',
   display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', zIndex: 100,
@@ -191,6 +277,7 @@ export default function AttendanceCorrections() {
   const [msg, setMsg]             = useState('');
   const [dialogRec, setDialogRec] = useState(null);   // half-day dialog
   const [noPunchRec, setNoPunchRec] = useState(null); // present-no-punch dialog
+  const [servedRec, setServedRec] = useState(null);   // served-shift (ganti shift) dialog
   const [penaltyRec, setPenaltyRec] = useState(null); // manual-penalty modal
   const [busyId, setBusyId]       = useState('');
   const [page, setPage]           = useState(1);
@@ -222,11 +309,15 @@ export default function AttendanceCorrections() {
 
   const onSaved = () => { setDialogRec(null); setMsg('Koreksi setengah hari disimpan.'); load(); };
   const onNoPunchSaved = () => { setNoPunchRec(null); setMsg('Koreksi hadir tanpa absen disimpan.'); load(); };
+  const onServedSaved = () => { setServedRec(null); setMsg('Koreksi ganti shift disimpan — kehadiran dinyatakan sesuai.'); load(); };
 
   const handleClear = async (rec) => {
     setBusyId(rec.id); setMsg('');
     try {
-      if (rec.is_half_day) {
+      if (rec.served_shift_id) {
+        await clearAttendanceServedShift(rec.id);
+        setMsg('Koreksi ganti shift dibatalkan (dinilai kembali dengan shift terjadwal).');
+      } else if (rec.is_half_day) {
         await clearAttendanceHalfDay(rec.id);
         setMsg('Koreksi setengah hari dibatalkan.');
       } else if (rec.is_no_punch) {
@@ -252,7 +343,8 @@ export default function AttendanceCorrections() {
         Koreksi manual tanpa persetujuan. Tandai <strong>setengah hari</strong> (datang siang / pulang
         awal) — gaji dipotong sesuai jam kerja yang hilang dan poin evaluasi memakai kebijakan setengah
         hari. Atau tandai karyawan yang hadir tetapi <strong>lupa absen masuk &amp; pulang</strong>
-        (pilih status <em>Absen</em> untuk menemukannya).
+        (pilih status <em>Absen</em> untuk menemukannya). Tandai <strong>ganti shift</strong> bila karyawan
+        menjalani shift lain dari jadwal dengan sepengetahuan manajer — kehadiran dinyatakan sesuai, tanpa sanksi.
       </p>
 
       <div className="card" style={{ marginBottom: '1rem' }}>
@@ -337,7 +429,12 @@ export default function AttendanceCorrections() {
                   {r.check_out && <div style={{ marginTop: '0.15rem' }}><SourceBadge source={r.check_out_source} /></div>}
                 </td>
                 <td style={tdStyle}>
-                  {r.is_half_day ? (
+                  {r.served_shift_id ? (
+                    <span title={r.note ? `Catatan: ${r.note}` : undefined}
+                      style={{ background: '#e8f5e9', color: '#1b5e20', padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 700, fontSize: '0.76rem' }}>
+                      Ganti Shift · {r.served_shift_name}{r.rostered_shift_name ? ` (jadwal: ${r.rostered_shift_name})` : ''}
+                    </span>
+                  ) : r.is_half_day ? (
                     <span style={{ background: '#fff4e5', color: '#c05621', padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 700, fontSize: '0.76rem' }}>
                       Setengah Hari ({r.half_day_type === 'early' ? 'Pulang Awal' : 'Datang Siang'}) · {fmtHours(r.half_day_lost_minutes)} jam hilang
                     </span>
@@ -369,7 +466,7 @@ export default function AttendanceCorrections() {
                 </td>
                 <td style={{ ...tdStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
-                    {(r.is_half_day || r.is_no_punch) ? (
+                    {(r.served_shift_id || r.is_half_day || r.is_no_punch) ? (
                       <button className="btn btn-secondary btn-sm" disabled={busyId === r.id} onClick={() => handleClear(r)}>
                         {busyId === r.id ? '…' : 'Batalkan'}
                       </button>
@@ -382,6 +479,12 @@ export default function AttendanceCorrections() {
                         Tandai Setengah Hari
                       </button>
                     ) : null}
+                    {!r.served_shift_id && (r.status === 'present' || r.status === 'absent') && (
+                      <button className="btn btn-secondary btn-sm" onClick={() => setServedRec(r)}
+                        title="Karyawan menjalani shift lain dari jadwal (sudah dikomunikasikan) — kehadiran sesuai, tanpa sanksi">
+                        Ganti Shift
+                      </button>
+                    )}
                     {!operator && (
                       <button className="btn btn-secondary btn-sm" onClick={() => setPenaltyRec(r)}>
                         + Pelanggaran
@@ -421,6 +524,9 @@ export default function AttendanceCorrections() {
       )}
       {noPunchRec && (
         <NoPunchDialog record={noPunchRec} onClose={() => setNoPunchRec(null)} onSaved={onNoPunchSaved} />
+      )}
+      {servedRec && (
+        <ServedShiftDialog record={servedRec} onClose={() => setServedRec(null)} onSaved={onServedSaved} />
       )}
       {penaltyRec && (
         <ManualViolationModal

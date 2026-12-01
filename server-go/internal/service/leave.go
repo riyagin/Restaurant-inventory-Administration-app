@@ -506,40 +506,95 @@ func ReevaluateLeaveRequest(ctx context.Context, qtx *db.Queries, req *db.LeaveR
 	return ReevaluatePastDays(ctx, qtx, req.EmployeeID, WorkingDaysInRange(req.StartDate.Time, req.EndDate.Time, workDays, holidays))
 }
 
-// CancelApprovedLeave refunds only days after today; past days stay consumed.
-// Requires a transaction.
-func CancelApprovedLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, leaveType *db.LeaveType, today time.Time) error {
-	start := req.StartDate.Time
-	end := req.EndDate.Time
+// DefaultCancelFrom is the first day a cancellation releases when none is
+// given: today for leave in progress, the start for leave not begun yet, and
+// also the start for leave already over — cancelling it means it was never
+// taken (a backdated cancellation, which the handler asks to confirm).
+func DefaultCancelFrom(req *db.LeaveRequest, today time.Time) time.Time {
 	today = dateOnlyUTC(today)
+	start := dateOnlyUTC(req.StartDate.Time)
+	if start.After(today) || dateOnlyUTC(req.EndDate.Time).Before(today) {
+		return start
+	}
+	return today
+}
+
+// CancelResult says what a cancellation released.
+type CancelResult struct {
+	ReleasedDays int `json:"released_days"` // working days given back
+	AbsentDays   int `json:"absent_days"`   // past released days with no punch, now Alpha
+}
+
+// CancelApprovedLeave releases every day of the leave from `from` (inclusive)
+// on: the allowance is refunded and the attendance row stops being leave.
+// `from` may be in the past — leave is often cancelled after the fact — in
+// which case past days are rebuilt from their punches (present) or, with
+// none, left absent. Days before `from` stay taken. Requires a transaction.
+func CancelApprovedLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, leaveType *db.LeaveType, from, today time.Time) (*CancelResult, error) {
+	start := dateOnlyUTC(req.StartDate.Time)
+	end := dateOnlyUTC(req.EndDate.Time)
+	from = dateOnlyUTC(from)
+	today = dateOnlyUTC(today)
+	if from.Before(start) {
+		from = start
+	}
+	res := &CancelResult{}
+	if from.After(end) {
+		return res, nil
+	}
 
 	if leaveType.UsesQuota {
-		if err := qtx.DeleteLeaveQuotaUsageAfter(ctx, &db.DeleteLeaveQuotaUsageAfterParams{
+		if err := qtx.DeleteLeaveQuotaUsageFrom(ctx, &db.DeleteLeaveQuotaUsageFromParams{
 			LeaveRequestID: req.ID,
-			Date:           pgtype.Date{Time: today, Valid: true},
+			FromDate:       pgtype.Date{Time: from, Valid: true},
 		}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	// Remove leave attendance rows for future covered days that have no check-in.
 	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, req.EmployeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, start, end)
+	holidays, err := HolidaySetInRange(ctx, qtx, from, end)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, d := range WorkingDaysInRange(start, end, workDays, holidays) {
-		if !d.After(today) {
-			continue // don't touch past/ongoing attendance history
+	for _, d := range WorkingDaysInRange(from, end, workDays, holidays) {
+		pgDate := pgtype.Date{Time: d, Valid: true}
+		res.ReleasedDays++
+		// Today and later: a day with no punch simply has no record yet.
+		if !d.Before(today) {
+			if err := qtx.DeleteLeaveAttendanceWithoutCheckIn(ctx, &db.DeleteLeaveAttendanceWithoutCheckInParams{
+				EmployeeID: req.EmployeeID,
+				Date:       pgDate,
+			}); err != nil {
+				return nil, err
+			}
 		}
-		if err := qtx.DeleteLeaveAttendanceWithoutCheckIn(ctx, &db.DeleteLeaveAttendanceWithoutCheckInParams{
+		n, err := qtx.ReleaseLeaveAttendance(ctx, &db.ReleaseLeaveAttendanceParams{
 			EmployeeID: req.EmployeeID,
-			Date:       pgtype.Date{Time: d, Valid: true},
-		}); err != nil {
-			return err
+			Date:       pgDate,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			continue
+		}
+		// Rebuild from punches: present if any, else stays absent; past days
+		// are re-judged so Alpha rules apply instead of the leave ones.
+		if err := RecomputeDay(ctx, qtx, req.EmployeeID, d); err != nil {
+			return nil, err
+		}
+		if d.Before(today) {
+			rec, err := qtx.GetAttendanceRecordByEmployeeDate(ctx, &db.GetAttendanceRecordByEmployeeDateParams{
+				EmployeeID: req.EmployeeID,
+				Date:       pgDate,
+			})
+			if err == nil && rec.Status == "absent" {
+				res.AbsentDays++
+			}
 		}
 	}
-	return nil
+	return res, nil
 }
 
 // GetUnpaidLeaveDays counts approved unpaid-leave working days in [from, to].

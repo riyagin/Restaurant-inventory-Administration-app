@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getLeaveBalance } from '../../api';
-import { estimateCostByMonth, fmtMonth, fmtPeriodRange, isBackdated, WEEKEND_COST } from './leaveRules';
+import { estimateCostByMonth, fmtMonth, fmtPeriodRange, isBackdated, WEEKEND_COST, todayLocal } from './leaveRules';
 
 // Widgets for the leave rules in leaveRules.js.
 
@@ -61,6 +61,31 @@ export function BackdatedNotice({ startDate, autoApproved = false }) {
       {autoApproved
         ? 'Tanggal mulai sudah lewat. Libur ini akan ditandai mundur tanggal dan langsung berlaku.'
         : 'Tanggal mulai sudah lewat. Pengajuan mundur tanggal memerlukan persetujuan manajer/pemilik.'}
+    </div>
+  );
+}
+
+// CancelFromField: picks the first day an approved leave's cancellation gives
+// back (within the leave). Earlier days stay taken; a past date is backdated.
+export function CancelFromField({ startDate, endDate, value, onChange }) {
+  const start = (startDate || '').slice(0, 10), end = (endDate || '').slice(0, 10);
+  const partial = value && value > start;
+  return (
+    <div style={{ marginTop: '0.6rem' }}>
+      <label style={{ display: 'block', fontSize: '0.78rem', color: '#667', marginBottom: '0.2rem' }}>Batalkan mulai tanggal</label>
+      <input type="date" value={value} min={start} max={end} onChange={e => onChange(e.target.value)}
+        style={{ padding: '0.45rem', border: '1px solid #d4d9e2', borderRadius: 6 }} />
+      <div style={{ fontSize: '0.78rem', color: '#556', marginTop: '0.3rem' }}>
+        {partial
+          ? `Libur sebelum tanggal ini tetap tercatat; libur dipersingkat dan jatah mulai tanggal ini dikembalikan.`
+          : 'Seluruh libur dibatalkan dan jatahnya dikembalikan.'}
+      </div>
+      {value && value < todayLocal() && (
+        <div style={{ background: '#fff4e5', color: '#9a3412', border: '1px solid #fdba74', padding: '0.45rem 0.7rem', borderRadius: 6, fontSize: '0.82rem', marginTop: '0.4rem' }}>
+          Pembatalan mundur tanggal: hari yang sudah lewat dihitung ulang dari absensi — ada absen menjadi Hadir, tanpa absen menjadi Alpa.
+          Slip gaji yang sudah dibuat untuk tanggal tersebut perlu dibuat ulang.
+        </div>
+      )}
     </div>
   );
 }

@@ -106,6 +106,8 @@ type AttendanceRecord struct {
 	IsLeavePunch       bool               `json:"is_leave_punch"`
 	ExcusedBy          pgtype.Text        `json:"excused_by"`
 	ReviewResolved     bool               `json:"review_resolved"`
+	ServedShiftID      pgtype.UUID        `json:"served_shift_id"`
+	IsBackfill         bool               `json:"is_backfill"`
 }
 
 // ARSIP (migrasi 094): klaim Tunjangan Kesehatan sudah dihapus dari aplikasi. Hanya untuk referensi.
@@ -878,6 +880,15 @@ type PerformanceScore struct {
 	EmployeeID  pgtype.UUID `json:"employee_id"`
 	PeriodMonth pgtype.Date `json:"period_month"`
 	Score       int32       `json:"score"`
+}
+
+type PerformanceScoreOverride struct {
+	EmployeeID  pgtype.UUID        `json:"employee_id"`
+	PeriodMonth pgtype.Date        `json:"period_month"`
+	Score       int32              `json:"score"`
+	Note        string             `json:"note"`
+	SetBy       pgtype.UUID        `json:"set_by"`
+	SetAt       pgtype.Timestamptz `json:"set_at"`
 }
 
 type PerformanceViolation struct {

@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   getLeaveRequests, approveLeaveRequest, rejectLeaveRequest,
-  cancelLeaveRequest, getLeaveTypes, getEmployees, getBranches, setLeaveDoctorNote,
+  getLeaveTypes, getBranches, setLeaveDoctorNote,
   bulkApproveLeaveRequests, bulkRejectLeaveRequests,
 } from '../../api';
 import { canApprove } from '../../roles';
-import { todayLocal, submitLeaveRequest } from './leaveRules';
-import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField } from './LeaveRuleWidgets';
+import EmployeePicker from '../../components/EmployeePicker';
+import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom } from './leaveRules';
+import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField, CancelFromField } from './LeaveRuleWidgets';
 import LeaveBalancesPanel from './LeaveBalancesPanel';
 
 const STATUS_LABELS = {
@@ -38,14 +39,12 @@ function StatusChip({ status }) {
 
 // ── Create modal ─────────────────────────────────────────────────────────────
 function CreateModal({ onClose, onSaved }) {
-  const [employees, setEmployees] = useState([]);
   const [types, setTypes] = useState([]);
   const [form, setForm] = useState({ employee_id: '', leave_type_id: '', start_date: todayStr(), end_date: todayStr(), reason: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
     getLeaveTypes({ active: 1 }).then(r => setTypes(r.data || [])).catch(() => setTypes([]));
   }, []);
 
@@ -81,10 +80,7 @@ function CreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <select value={form.employee_id} onChange={e => setForm({ ...form, employee_id: e.target.value })} style={inp}>
-          <option value="">— Pilih karyawan —</option>
-          {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-        </select>
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
 
         <label style={lbl}>Jenis Libur</label>
         <select value={form.leave_type_id} onChange={e => setForm({ ...form, leave_type_id: e.target.value })} style={inp}>
@@ -131,14 +127,20 @@ function DecisionModal({ action, request, onClose, onDone }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const pickCancelFrom = action === 'cancel' && request.status === 'approved';
+  const [cancelFrom, setCancelFrom] = useState(() => defaultCancelFrom(request.start_date, request.end_date));
 
   const titles = { approve: 'Setujui Pengajuan', reject: 'Tolak Pengajuan', cancel: 'Batalkan Pengajuan' };
-  const fns = { approve: approveLeaveRequest, reject: rejectLeaveRequest, cancel: cancelLeaveRequest };
+  const fns = {
+    approve: approveLeaveRequest, reject: rejectLeaveRequest,
+    cancel: (id, n) => cancelLeave(id, n, pickCancelFrom ? cancelFrom : ''),
+  };
 
   const run = async () => {
     setBusy(true); setError('');
     try {
       const r = await fns[action](request.id, note);
+      if (!r) return; // backed out of the backdate prompt
       onDone(action, r.data);
     } catch (err) {
       setError(err?.response?.data?.error || 'Gagal memproses.');
@@ -160,6 +162,9 @@ function DecisionModal({ action, request, onClose, onDone }) {
             Pengajuan ini dibuat setelah tanggal mulainya lewat. Pastikan alasannya sah sebelum menyetujui.
             {request.reason && <><br />Alasan: <em>{request.reason}</em></>}
           </div>
+        )}
+        {pickCancelFrom && (
+          <CancelFromField startDate={request.start_date} endDate={request.end_date} value={cancelFrom} onChange={setCancelFrom} />
         )}
         {error && <div style={errBox}>{error}</div>}
         <label style={lbl}>Catatan {action === 'reject' ? '(disarankan)' : '(opsional)'}</label>

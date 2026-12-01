@@ -138,6 +138,26 @@ func (h *HREmployeesHandler) List(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+strings.ToLower(search)+"%")
 		n := len(args)
 		conds = append(conds, fmt.Sprintf("(lower(e.full_name) LIKE $%d OR lower(e.employee_code) LIKE $%d)", n, n))
+		// Without an explicit sort (the employee picker), rank an exact code or
+		// a name/word starting with the query above a match mid-word.
+		// $n is '%query%'; substr($n, 2) is 'query%'. Reusing it keeps the
+		// count query's argument list unchanged.
+		if strings.TrimSpace(q.Get("sort")) == "" {
+			orderBy = fmt.Sprintf(`CASE WHEN '%%' || lower(e.employee_code) || '%%' = $%d THEN 0
+				WHEN lower(e.full_name) LIKE substr($%d, 2) THEN 1
+				WHEN lower(e.full_name) LIKE '%% ' || substr($%d, 2) THEN 2
+				ELSE 3 END, `, n, n, n) + orderBy
+		}
+	}
+	// id: look up one employee (the picker resolving a preselected value) —
+	// still under the branch scope above, unlike GET /employees/:id.
+	if idFilter := strings.TrimSpace(q.Get("id")); idFilter != "" {
+		if _, err := parseUUID(idFilter); err != nil {
+			respondError(w, http.StatusBadRequest, "id tidak valid")
+			return
+		}
+		args = append(args, idFilter)
+		conds = append(conds, fmt.Sprintf("e.id = $%d::uuid", len(args)))
 	}
 	if branchID != "" {
 		args = append(args, branchID)

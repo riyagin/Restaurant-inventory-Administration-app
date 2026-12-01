@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { getEmployees, getAccounts, createKasbon, getKasbonEligibility } from '../../api';
+import { getAccounts, createKasbon, getKasbonEligibility } from '../../api';
+import EmployeePicker from '../../components/EmployeePicker';
 import CurrencyInput from '../../components/CurrencyInput';
 import { fmtIDR } from '../../format';
 
@@ -44,7 +45,6 @@ function distribute(total, n) {
 // Kasbon request form rendered as an overlay modal.
 // Props: onClose(), onSaved(). presetEmployeeId optionally locks the employee.
 export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) {
-  const [employees, setEmployees] = useState([]);
   const [accounts, setAccounts] = useState([]);
 
   const [form, setForm] = useState({
@@ -69,7 +69,6 @@ export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) 
   const elig = eligFor && eligFor.employeeId === form.employee_id ? eligFor.data : null;
 
   useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
     getAccounts().then(r => setAccounts((r.data || []).filter(isFundSource))).catch(() => setAccounts([]));
   }, []);
 
@@ -169,10 +168,8 @@ export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) 
 
         <div className="form-group">
           <label>Karyawan</label>
-          <select className="select-clean" value={form.employee_id} onChange={e => setForm({ ...form, employee_id: e.target.value })} disabled={!!presetEmployeeId}>
-            <option value="">— Pilih karyawan —</option>
-            {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-          </select>
+          <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))}
+            disabled={!!presetEmployeeId} allowClear={!presetEmployeeId} />
         </div>
 
         {elig && (

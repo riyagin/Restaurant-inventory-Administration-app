@@ -531,7 +531,7 @@ func (h *LeaveHandler) CancelLeaveRequest(w http.ResponseWriter, r *http.Request
 		respondError(w, http.StatusBadRequest, "ID tidak valid")
 		return
 	}
-	var body decisionBody
+	var body cancelLeaveBody
 	_ = parseBody(r, &body)
 
 	ctx := r.Context()
@@ -560,6 +560,32 @@ func (h *LeaveHandler) CancelLeaveRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// The first day released. Defaults to today (or the start, if later); an
+	// earlier date backdates the cancellation and needs confirm_backdated.
+	todayWIB := service.TodayWIB()
+	start := req.StartDate.Time
+	end := req.EndDate.Time
+	from := service.DefaultCancelFrom(req, todayWIB)
+	if s := strings.TrimSpace(body.CancelFrom); s != "" && req.Status == "approved" {
+		from, err = time.Parse("2006-01-02", s)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "tanggal pembatalan tidak valid")
+			return
+		}
+		if from.Before(start) || from.After(end) {
+			respondError(w, http.StatusBadRequest, "tanggal pembatalan harus di dalam rentang libur")
+			return
+		}
+	}
+	isBackdated := req.Status == "approved" && from.Before(todayWIB)
+	if isBackdated && !body.ConfirmBackdated {
+		respondJSON(w, http.StatusConflict, map[string]string{
+			"error": "tanggal pembatalan sudah lewat — konfirmasi pembatalan mundur tanggal terlebih dahulu",
+			"code":  codeBackdatedNeedsConfirm,
+		})
+		return
+	}
+
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
@@ -568,28 +594,74 @@ func (h *LeaveHandler) CancelLeaveRequest(w http.ResponseWriter, r *http.Request
 	defer tx.Rollback(ctx)
 	qtx := h.queries.WithTx(tx)
 
-	if req.Status == "approved" {
-		if err := service.CancelApprovedLeave(ctx, qtx, req, leaveType, service.TodayWIB()); err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal membatalkan efek persetujuan libur")
-			return
-		}
-	}
-
 	deciderID := middleware.UserIDFromCtx(ctx)
 	note := pgtype.Text{}
 	if s := strings.TrimSpace(body.Note); s != "" {
 		note = pgtype.Text{String: s, Valid: true}
 	}
 
-	updated, err := qtx.SetLeaveRequestStatus(ctx, &db.SetLeaveRequestStatusParams{
-		Status:       "cancelled",
-		DecidedBy:    pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}},
-		DecisionNote: note,
-		ID:           pgID,
-	})
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal membatalkan pengajuan libur")
-		return
+	released := &service.CancelResult{}
+	if req.Status == "approved" {
+		released, err = service.CancelApprovedLeave(ctx, qtx, req, leaveType, from, todayWIB)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal membatalkan efek persetujuan libur")
+			return
+		}
+	}
+
+	// Released from the first day: the whole request is cancelled. From a later
+	// day: the days before it were taken, so the request is cut short instead.
+	var updated *db.LeaveRequest
+	desc := "Membatalkan pengajuan libur"
+	if req.Status == "approved" && from.After(start) {
+		newEnd := from.AddDate(0, 0, -1)
+		emp, err := qtx.GetEmployeeByID(ctx, req.EmployeeID)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal mengambil data karyawan")
+			return
+		}
+		dayCount, err := service.ComputeLeaveDayCount(ctx, qtx, emp.BranchID, start, newEnd)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal menghitung jumlah hari kerja")
+			return
+		}
+		updated, err = qtx.ShortenLeaveRequest(ctx, &db.ShortenLeaveRequestParams{
+			EndDate:  pgtype.Date{Time: newEnd, Valid: true},
+			DayCount: int32(dayCount),
+			ID:       pgID,
+		})
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal membatalkan pengajuan libur")
+			return
+		}
+		desc = fmt.Sprintf("Membatalkan sebagian libur mulai %s (libur kini %s s/d %s)",
+			from.Format("2006-01-02"), start.Format("2006-01-02"), newEnd.Format("2006-01-02"))
+	} else {
+		updated, err = qtx.SetLeaveRequestStatus(ctx, &db.SetLeaveRequestStatusParams{
+			Status:       "cancelled",
+			DecidedBy:    pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}},
+			DecisionNote: note,
+			ID:           pgID,
+		})
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal membatalkan pengajuan libur")
+			return
+		}
+		if req.Status == "approved" {
+			desc = fmt.Sprintf("Membatalkan libur %s s/d %s", start.Format("2006-01-02"), end.Format("2006-01-02"))
+		}
+	}
+	if req.Status == "approved" {
+		desc += fmt.Sprintf(" — %d hari dikembalikan", released.ReleasedDays)
+		if released.AbsentDays > 0 {
+			desc += fmt.Sprintf(", %d hari tanpa absen menjadi Alpa", released.AbsentDays)
+		}
+		if isBackdated {
+			desc += " — MUNDUR TANGGAL"
+		}
+	}
+	if note.Valid {
+		desc += " (" + note.String + ")"
 	}
 
 	_ = service.LogActivity(ctx, qtx, service.LogParams{
@@ -598,7 +670,7 @@ func (h *LeaveHandler) CancelLeaveRequest(w http.ResponseWriter, r *http.Request
 		Action:      "UPDATE",
 		EntityType:  "leave_request",
 		EntityID:    id,
-		Description: "Membatalkan pengajuan libur",
+		Description: desc,
 	})
 
 	if err := tx.Commit(ctx); err != nil {
@@ -606,7 +678,12 @@ func (h *LeaveHandler) CancelLeaveRequest(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	respondJSON(w, http.StatusOK, updated)
+	respondJSON(w, http.StatusOK, map[string]any{
+		"request":       updated,
+		"cancel_from":   from.Format("2006-01-02"),
+		"released_days": released.ReleasedDays,
+		"absent_days":   released.AbsentDays,
+	})
 }
 
 // ListEmployeeLeaveRequests — GET /api/hr/employees/:id/leave-requests

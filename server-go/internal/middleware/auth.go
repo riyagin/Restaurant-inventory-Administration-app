@@ -237,11 +237,15 @@ var branchOperatorRoutes = []string{
 	"GET /api/hr/employees",
 	// Attendance: check, and correct.
 	"GET /api/hr/attendance",
+	"GET /api/hr/attendance/roster",
 	"PUT /api/hr/attendance/*",
 	"POST /api/hr/attendance/*/half-day",
 	"DELETE /api/hr/attendance/*/half-day",
 	"POST /api/hr/attendance/*/present-no-punch",
 	"DELETE /api/hr/attendance/*/present-no-punch",
+	"GET /api/hr/attendance/*/shift-options",
+	"POST /api/hr/attendance/*/served-shift",
+	"DELETE /api/hr/attendance/*/served-shift",
 	// Leave (cuti / izin) requests.
 	"GET /api/hr/leave-types",
 	"GET /api/hr/leave-requests",
@@ -257,6 +261,8 @@ var branchOperatorRoutes = []string{
 	"GET /api/hr/overtime",
 	"POST /api/hr/overtime",
 	"POST /api/hr/overtime/*/cancel",
+	// The merged request list (forced to the operator's branch, no shift changes).
+	"GET /api/hr/requests",
 }
 
 func matchRoute(pattern, method, path string) bool {
@@ -351,6 +357,13 @@ func RequireAttendanceAccess(next http.Handler) http.Handler {
 // cannot either, which is the reason superuser exists.
 func RequireManager(next http.Handler) http.Handler {
 	return gate(RoleManager)(next)
+}
+
+// RequireSuperuser admits the superuser alone: gate() with no roles listed
+// passes only through hasRole's superuser bypass. Used for tools that rewrite
+// history (Data Historis), which no day-to-day role should hold.
+func RequireSuperuser(next http.Handler) http.Handler {
+	return gate()(next)
 }
 
 func writeAuthError(w http.ResponseWriter, status int, msg string) {

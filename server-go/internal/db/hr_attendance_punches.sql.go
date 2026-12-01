@@ -163,9 +163,12 @@ func (q *Queries) GetAttendanceReviewSettings(ctx context.Context) (*GetAttendan
 
 const getShiftHoursForEmployeeDate = `-- name: GetShiftHoursForEmployeeDate :one
 SELECT sd.start1, sd.end1, sd.start2, sd.end2
-FROM shift_assignments sa
-JOIN shift_definitions sd ON sd.id = sa.shift_id
-WHERE sa.employee_id = $1 AND sa.date = $2
+FROM shift_definitions sd
+WHERE sd.id = COALESCE(
+  (SELECT ar.served_shift_id FROM attendance_records ar
+   WHERE ar.employee_id = $1::uuid AND ar.date = $2::date),
+  (SELECT sa.shift_id FROM shift_assignments sa
+   WHERE sa.employee_id = $1::uuid AND sa.date = $2::date))
 `
 
 type GetShiftHoursForEmployeeDateParams struct {
@@ -180,7 +183,9 @@ type GetShiftHoursForEmployeeDateRow struct {
 	End2   pgtype.Time `json:"end2"`
 }
 
-// The rostered shift's segments for an employee on a date (no row = not rostered).
+// The segments of the shift an employee is judged against on a date: the shift
+// a correction says they actually served (attendance_records.served_shift_id),
+// else the rostered one. No row = neither, i.e. not rostered.
 func (q *Queries) GetShiftHoursForEmployeeDate(ctx context.Context, arg *GetShiftHoursForEmployeeDateParams) (*GetShiftHoursForEmployeeDateRow, error) {
 	row := q.db.QueryRow(ctx, getShiftHoursForEmployeeDate, arg.EmployeeID, arg.Date)
 	var i GetShiftHoursForEmployeeDateRow

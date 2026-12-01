@@ -1,4 +1,4 @@
-import { createLeaveRequest } from '../../api';
+import { createLeaveRequest, cancelLeaveRequest } from '../../api';
 
 import { todayWIB } from '../../time';
 // Leave rules shared by every leave form; the server is authoritative.
@@ -51,6 +51,29 @@ function backdatedMessage(startDate, autoApproved) {
         + 'Pengajuan ini akan ditandai MUNDUR TANGGAL dan baru berlaku setelah '
         + 'disetujui manajer/pemilik.')
     + '\n\nLanjutkan pengajuan?';
+}
+
+// defaultCancelFrom mirrors service.DefaultCancelFrom: the first day a
+// cancellation gives back — today for leave in progress, otherwise the start.
+export function defaultCancelFrom(startDate, endDate) {
+  const today = todayLocal();
+  const start = (startDate || '').slice(0, 10), end = (endDate || '').slice(0, 10);
+  return start > today || end < today ? start : today;
+}
+
+// cancelLeave cancels a leave request from cancelFrom on (approved leave only;
+// days before it stay taken). A date before today asks for confirmation first.
+// Resolves null when the user backs out.
+export async function cancelLeave(id, note, cancelFrom) {
+  const backdated = !!cancelFrom && cancelFrom < todayLocal();
+  if (backdated) {
+    const label = new Date(cancelFrom + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    if (!window.confirm(`Pembatalan berlaku mundur mulai ${label}.\n\n`
+      + 'Jatah libur hari-hari tersebut dikembalikan. Hari yang sudah lewat dihitung ulang dari absensi: '
+      + 'ada absen → Hadir, tanpa absen → Alpa.\n\nLanjutkan pembatalan?')) return null;
+  }
+  const opts = cancelFrom ? { cancel_from: cancelFrom, confirm_backdated: backdated } : {};
+  return cancelLeaveRequest(id, note, opts);
 }
 
 // submitLeaveRequest prompts before a backdated request; resolves null when cancelled.

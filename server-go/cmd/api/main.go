@@ -224,6 +224,7 @@ func main() {
 	attendanceDeviceHandler := handler.NewAttendanceDeviceHandler(pool, queries)
 	attendanceDeviceHandler.SetUploadsDir(cfg.UploadsDir)
 	performanceHandler := handler.NewPerformanceHandler(pool, queries)
+	backfillHandler := handler.NewBackfillHandler(pool, queries)
 	serviceChargeHandler := handler.NewServiceChargeHandler(pool, queries)
 	leaveHandler := handler.NewLeaveHandler(pool, queries)
 	kasbonHandler := handler.NewKasbonHandler(pool, queries)
@@ -239,6 +240,7 @@ func main() {
 	service.NewAmortizationPoster(pool, queries).Start(ctx)
 	overtimeHandler := handler.NewOvertimeHandler(pool, queries)
 	attendancePermissionHandler := handler.NewAttendancePermissionHandler(pool, queries)
+	requestsHandler := handler.NewRequestsHandler(pool)
 	shiftHandler := handler.NewShiftHandler(pool, queries)
 	bulkApprovalHandler := handler.NewBulkApprovalHandler(pool, queries, leaveHandler, shiftHandler)
 	payslipHandler := handler.NewPayslipHandler(pool, queries)
@@ -648,6 +650,7 @@ func main() {
 
 		// HR Attendance — list viewable by all authenticated (including staff).
 		r.Get("/api/hr/attendance", attendanceHandler.List)
+		r.Get("/api/hr/attendance/roster", attendanceHandler.Roster)
 		// Attendance record entry/correction — admin, manager, and store_manager.
 		// store_manager is scoped to attendance only (RequireAttendanceAccess);
 		// the configuration/batch endpoints below stay admin/manager.
@@ -660,6 +663,9 @@ func main() {
 			// Present-without-scan correction (forgot to check in and out).
 			r.Post("/api/hr/attendance/{id}/present-no-punch", attendanceHandler.MarkPresentNoPunch)
 			r.Delete("/api/hr/attendance/{id}/present-no-punch", attendanceHandler.ClearPresentNoPunch)
+			r.Get("/api/hr/attendance/{id}/shift-options", attendanceHandler.ServedShiftOptions)
+			r.Post("/api/hr/attendance/{id}/served-shift", attendanceHandler.SetServedShift)
+			r.Delete("/api/hr/attendance/{id}/served-shift", attendanceHandler.ClearServedShift)
 		})
 		// Attendance configuration & batch operations require HR access.
 		r.Group(func(r chi.Router) {
@@ -740,6 +746,14 @@ func main() {
 			r.Get("/api/hr/leave-balances", leaveHandler.ListMonthlyLeaveBalances)
 			r.Get("/api/hr/employees/{id}/leave-requests", leaveHandler.ListEmployeeLeaveRequests)
 		})
+		// Data Historis — superuser only: backfill pre-system attendance and
+		// month scores (service/backfill.go).
+		r.Group(func(r chi.Router) {
+			r.Use(appmiddleware.RequireSuperuser)
+			r.Get("/api/hr/backfill", backfillHandler.Month)
+			r.Post("/api/hr/backfill/preview", backfillHandler.Preview)
+			r.Post("/api/hr/backfill/apply", backfillHandler.Apply)
+		})
 		// HR Leave approval / rejection — manager only.
 		r.Group(func(r chi.Router) {
 			r.Use(appmiddleware.RequireManager)
@@ -800,6 +814,13 @@ func main() {
 			r.Use(appmiddleware.RequireManager)
 			r.Post("/api/hr/kasbons/{id}/approve", kasbonHandler.Approve)
 			r.Post("/api/hr/kasbons/{id}/reject", kasbonHandler.Reject)
+		})
+
+		// Merged, paginated, searchable list of leave / overtime / permit / shift
+		// requests — the Pengajuan and Persetujuan pages read only this.
+		r.Group(func(r chi.Router) {
+			r.Use(appmiddleware.RequireHRAccess)
+			r.Get("/api/hr/requests", requestsHandler.List)
 		})
 
 		// HR Overtime requests — read/create/cancel: HR access.

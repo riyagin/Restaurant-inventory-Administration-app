@@ -70,6 +70,7 @@ import FaceUnregistered from './pages/hr/FaceUnregistered';
 import PerformanceDashboard from './pages/hr/PerformanceDashboard';
 import ServiceCharge from './pages/hr/ServiceCharge';
 import EvaluationAdjustments from './pages/hr/EvaluationAdjustments';
+import BackfillHistory from './pages/hr/BackfillHistory';
 import PerformancePolicies from './pages/hr/PerformancePolicies';
 import Requests from './pages/hr/Requests';
 import KasbonDashboard from './pages/hr/KasbonDashboard';
@@ -104,6 +105,11 @@ function RequireAuth({ children }) {
 // the user a screen full of 403s.
 function RequireHR({ children }) {
   return canUseHR() ? children : <Navigate to="/" replace />;
+}
+
+// Data Historis rewrites history; the server's RequireSuperuser is the control.
+function RequireSuperuser({ children }) {
+  return isSuperuser() ? children : <Navigate to="/" replace />;
 }
 
 function RequireReports({ children }) {
@@ -262,7 +268,7 @@ const HR_GROUPS = [
 // becomes a collapsible section inside it rather than a twenty-item flat list.
 const HR_COMBINED = HR_GROUPS.map((g) => sub(g.label, g.links));
 
-function buildNav({ hrOnly, operator, hr, reports }) {
+function buildNav({ hrOnly, operator, hr, reports, superuser }) {
   if (hrOnly) return HR_GROUPS;
   // Four screens need no dropdowns: each is a top-level link.
   if (operator) return BRANCH_OPERATOR_TILES.map((t) => ({ label: t.label, to: t.to }));
@@ -294,7 +300,10 @@ function buildNav({ hrOnly, operator, hr, reports }) {
       ['/sales/import', 'Import dari POS'],
     ] },
   ];
-  if (hr) groups.push({ label: 'HR', links: HR_COMBINED });
+  // Superuser alone gets the history backfill, as its own section of HR.
+  if (hr) groups.push({ label: 'HR', links: superuser
+    ? [...HR_COMBINED, sub('Superuser', [['/hr/backfill', 'Data Historis']])]
+    : HR_COMBINED });
   if (reports) {
     groups.push({ label: 'Laporan', links: [
       ['/reports/daily', 'Laporan Harian'],
@@ -378,6 +387,7 @@ function Nav() {
     operator,
     hr: canUseHR(user?.role),
     reports: canViewReports(user?.role),
+    superuser,
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const homePath = hrOnly ? '/hr' : '/';
@@ -604,6 +614,7 @@ export default function App() {
                 <Route path="/hr/service-charge" element={<RequireHR><ServiceCharge /></RequireHR>} />
                 <Route path="/hr/performance" element={<RequireHR><PerformanceDashboard /></RequireHR>} />
                 <Route path="/hr/performance/adjustments" element={<RequireHR><EvaluationAdjustments /></RequireHR>} />
+                <Route path="/hr/backfill" element={<RequireSuperuser><BackfillHistory /></RequireSuperuser>} />
                 <Route path="/hr/performance/policies" element={<RequireHR><PerformancePolicies /></RequireHR>} />
                 <Route path="/hr/requests" element={<RequireBranchHR><Requests /></RequireBranchHR>} />
                 <Route path="/hr/approvals" element={<RequireHR><Approvals /></RequireHR>} />

@@ -1,13 +1,17 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  getLeaveRequests, approveLeaveRequest, rejectLeaveRequest,
-  getOvertimeRequests, approveOvertimeRequest, rejectOvertimeRequest,
-  getShiftChangeRequests, approveShiftChange, rejectShiftChange,
-  getAttendancePermissions, approveAttendancePermission, rejectAttendancePermission,
+  getHRRequests,
+  approveLeaveRequest, rejectLeaveRequest,
+  approveOvertimeRequest, rejectOvertimeRequest,
+  approveShiftChange, rejectShiftChange,
+  approveAttendancePermission, rejectAttendancePermission,
   getBranches, previewBulkApproval, runBulkApproval,
 } from '../../api';
 import { canApprove } from '../../roles';
 import { BackdatedBadge } from './LeaveRuleWidgets';
+import Pagination from '../../components/Pagination';
+import SearchBox from '../../components/SearchBox';
+import { normRequest, rowKey, fmtDate, useDebounced, PAGE_SIZE } from './requestRows';
 
 const TYPE_META = {
   leave:    { label: 'Libur',   bg: '#e3f2fd', color: '#1565c0' },
@@ -16,8 +20,6 @@ const TYPE_META = {
   permission: { label: 'Izin', bg: '#e0f2f1', color: '#00695c' },
 };
 
-const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
-
 const isManager = () => canApprove();
 
 function TypeBadge({ type }) {
@@ -25,73 +27,12 @@ function TypeBadge({ type }) {
   return <span style={{ background: m.bg, color: m.color, padding: '0.15rem 0.55rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem' }}>{m.label}</span>;
 }
 
-function normLeave(rq) {
-  return {
-    key: `leave-${rq.id}`, id: rq.id, type: 'leave',
-    employee_name: rq.employee_name, employee_code: rq.employee_code,
-    branch_id: rq.branch_id ?? null,
-    sortDate: rq.start_date,
-    periodLabel: `${fmtDate(rq.start_date)} – ${fmtDate(rq.end_date)}`,
-    detail: `${rq.day_count} hari`,
-    subtitle: rq.leave_type_name + (rq.is_paid === false ? ' (tanpa gaji)' : ''),
-    is_backdated: rq.is_backdated,
-    reason: rq.reason,
-  };
-}
-function normOvertime(o) {
-  return {
-    key: `ot-${o.id}`, id: o.id, type: 'overtime',
-    employee_name: o.employee_name, employee_code: o.employee_code,
-    branch_id: o.branch_id ?? null,
-    sortDate: o.date,
-    periodLabel: fmtDate(o.date),
-    detail: `${Number(o.hours).toFixed(1)} jam`,
-    subtitle: o.reason || '—',
-  };
-}
-
-// An attendance permit (Izin Masuk Siang / Izin Pulang Awal / Dinas Luar): once
-// approved it changes how that day is judged (half day / no late-early flags).
-function normPermission(p) {
-  return {
-    key: `perm-${p.id}`, id: p.id, type: 'permission',
-    employee_name: p.employee_name, employee_code: p.employee_code,
-    branch_id: p.branch_id ?? null,
-    sortDate: p.date,
-    periodLabel: fmtDate(p.date),
-    detail: p.type_label,
-    subtitle: p.reason,
-    is_backdated: p.is_backdated,
-    reason: p.reason,
-  };
-}
-
-// A shift change is always about today's roster; once the day has passed it can
-// only be rejected (the server refuses to approve it).
-function normShift(c) {
-  const code = (name, sc) => (name ? `${name} (${sc})` : 'tanpa shift');
-  return {
-    key: `shift-${c.id}`, id: c.id, type: 'shift',
-    employee_name: c.employee_name, employee_code: c.employee_code,
-    branch_id: c.branch_id ?? null,
-    sortDate: c.date,
-    periodLabel: fmtDate(c.date),
-    detail: c.shift_code || 'hapus',
-    subtitle: `${code(c.prev_shift_name, c.prev_shift_code)} → ${code(c.shift_name, c.shift_code)}`
-      + (c.division_name ? ` · ${c.division_name}` : '')
-      + (c.requested_by_username ? ` · oleh ${c.requested_by_username}` : ''),
-    reason: c.reason,
-    expired: c.expired,
-  };
-}
+// Rows come from GET /api/hr/requests via normRequest (requestRows.js). A shift
+// change is always about today's roster; once the day has passed it is
+// `expired` and can only be rejected (the server refuses to approve it).
 
 const APPROVE_FNS = { leave: approveLeaveRequest, overtime: approveOvertimeRequest, shift: approveShiftChange, permission: approveAttendancePermission };
 const REJECT_FNS = { leave: rejectLeaveRequest, overtime: rejectOvertimeRequest, shift: rejectShiftChange, permission: rejectAttendancePermission };
-
-// Same keys the norm* functions build, so a bulk result ({type, id}) can be
-// matched back to the row it came from.
-const KEY_PREFIX = { leave: 'leave', overtime: 'ot', shift: 'shift', permission: 'perm' };
-const rowKey = (type, id) => `${KEY_PREFIX[type]}-${id}`;
 
 const OUTCOME = {
   approved: { label: 'Disetujui', bg: '#dcfce7', color: '#166534', flash: '#bbf7d0' },
@@ -114,10 +55,18 @@ function StatusPill({ status }) {
 export default function Approvals() {
   const manager = isManager();
   const [rows, setRows] = useState([]);
+  const [total, setTotal] = useState(0); // pending across all pages
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [branches, setBranches] = useState([]);
-  const [filters, setFilters] = useState({ type: '', branch_id: '' });
+  const [filters, setFiltersRaw] = useState({ type: '', branch_id: '' });
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim());
+  const [page, setPage] = useState(1);
+  // Any filter change starts again from page 1.
+  const setFilters = (f) => { setFiltersRaw(f); setPage(1); };
+  const [prevQ, setPrevQ] = useState(q);
+  if (q !== prevQ) { setPrevQ(q); setPage(1); }
   const [decision, setDecision] = useState(null); // { action, request }
   const [bulkOpen, setBulkOpen] = useState(false);
   // Requests decided on this page since it was opened: key → { row, status, at }.
@@ -135,6 +84,7 @@ export default function Approvals() {
     // Take them out of the pending list now rather than waiting for the reload.
     const gone = new Set(keys);
     setRows(prev => prev.filter(r => !gone.has(r.key)));
+    setTotal(t => Math.max(0, t - keys.length));
     // End the highlight so a later remount (filter change, reload) shows them plain grey.
     setTimeout(() => setDecided(prev => {
       const next = { ...prev };
@@ -147,39 +97,36 @@ export default function Approvals() {
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
-    const params = { status: 'pending' };
+    // Oldest first — it is a work queue.
+    const params = { status: 'pending', sort: 'asc', page, limit: PAGE_SIZE };
+    if (filters.type) params.types = filters.type;
     if (filters.branch_id) params.branch_id = filters.branch_id;
+    if (q) params.q = q;
     try {
-      const want = (t) => !filters.type || filters.type === t;
-      const none = Promise.resolve({ data: [] });
-      const [lv, ot, sh, pm] = await Promise.all([
-        want('leave') ? getLeaveRequests(params).catch(() => ({ data: [] })) : none,
-        want('overtime') ? getOvertimeRequests(params).catch(() => ({ data: [] })) : none,
-        want('shift') ? getShiftChangeRequests(params).catch(() => ({ data: [] })) : none,
-        want('permission') ? getAttendancePermissions(params).catch(() => ({ data: [] })) : none,
-      ]);
-      const merged = [
-        ...(Array.isArray(lv.data) ? lv.data : []).map(normLeave),
-        ...(Array.isArray(ot.data) ? ot.data : []).map(normOvertime),
-        ...(Array.isArray(sh.data) ? sh.data : []).map(normShift),
-        ...(Array.isArray(pm.data) ? pm.data : []).map(normPermission),
-      ].sort((a, b) => new Date(a.sortDate) - new Date(b.sortDate)); // oldest first — process queue
-      setRows(merged);
+      const { data } = await getHRRequests(params);
+      setRows((data.data || []).map(normRequest));
+      setTotal(data.total || 0);
     } catch {
       setError('Gagal memuat antrian persetujuan');
-      setRows([]);
+      setRows([]); setTotal(0);
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, q, page]);
 
   useEffect(() => { load(); }, [load]);
 
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // Deciding the last rows of the last page empties it; step back a page.
+  if (!loading && rows.length === 0 && page > 1 && page > totalPages) setPage(totalPages);
+
+  const ql = q.toLowerCase();
   const pendingKeys = new Set(rows.map(r => r.key));
   const doneRows = Object.values(decided)
     .filter(d => !pendingKeys.has(d.row.key))
     .filter(d => (!filters.type || d.row.type === filters.type)
-      && (!filters.branch_id || d.row.branch_id === filters.branch_id))
+      && (!filters.branch_id || d.row.branch_id === filters.branch_id)
+      && (!ql || `${d.row.employee_name} ${d.row.employee_code} ${d.row.subtitle} ${d.row.reason || ''}`.toLowerCase().includes(ql)))
     .sort((a, b) => b.at - a.at); // most recent decision first
   const doneCount = { approved: 0, rejected: 0 };
   doneRows.forEach(d => { doneCount[d.status]++; });
@@ -189,7 +136,7 @@ export default function Approvals() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h2 style={{ margin: 0 }}>Persetujuan</h2>
         <span style={{ fontSize: '0.85rem', color: '#667' }}>
-          {rows.length} menunggu
+          {total} menunggu
           {doneCount.approved > 0 && <> · <span style={{ color: OUTCOME.approved.color }}>{doneCount.approved} disetujui</span></>}
           {doneCount.rejected > 0 && <> · <span style={{ color: OUTCOME.rejected.color }}>{doneCount.rejected} ditolak</span></>}
         </span>
@@ -204,6 +151,7 @@ export default function Approvals() {
       {error && <div style={errBox}>{error}</div>}
 
       <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+        <SearchBox value={search} onChange={setSearch} />
         <select value={filters.type} onChange={e => setFilters({ ...filters, type: e.target.value })} style={{ ...inp, width: 'auto', margin: 0 }}>
           <option value="">Semua jenis</option>
           <option value="leave">Libur</option>
@@ -215,7 +163,7 @@ export default function Approvals() {
           <option value="">Semua cabang</option>
           {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
-        {manager && rows.length > 0 && (
+        {manager && total > 0 && (
           <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => setBulkOpen(true)}>
             Setujui Semua…
           </button>
@@ -271,6 +219,7 @@ export default function Approvals() {
             })}
           </tbody>
         </table>
+        <Pagination page={page} totalPages={totalPages} total={total} limit={PAGE_SIZE} onChange={setPage} />
       </div>
 
       {decision && (
@@ -287,6 +236,7 @@ export default function Approvals() {
             markDecided(items.map(it => ({ row: byKey[rowKey(it.type, it.id)], status: 'approved' })));
           }}
           filters={filters}
+          search={q}
           branchName={branches.find(b => b.id === filters.branch_id)?.name}
           onClose={(changed) => { setBulkOpen(false); if (changed) load(); }}
         />
@@ -301,7 +251,7 @@ const CHUNK = 50;
 // server-side dry run (changes nothing) that reports, per request, whether it
 // would be approved and why not. Step 2 approves exactly the previewed items,
 // in the same order, 50 per call.
-function BulkApproveModal({ filters, branchName, onClose, onApproved }) {
+function BulkApproveModal({ filters, search, branchName, onClose, onApproved }) {
   const [includeBackdated, setIncludeBackdated] = useState(false);
   const [note, setNote] = useState('');
   const [preview, setPreview] = useState(null);   // { items, summary, truncated }
@@ -362,7 +312,10 @@ function BulkApproveModal({ filters, branchName, onClose, onApproved }) {
     <div style={overlay} onClick={() => !busy && onClose(phase === 'done')}>
       <div className="card" style={{ ...modal, width: 640 }} onClick={e => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>Setujui Semua Pengajuan Menunggu</h3>
-        <p style={{ fontSize: '0.85rem', color: '#667', marginTop: 0 }}>Cakupan: <strong>{scope}</strong> (mengikuti filter halaman).</p>
+        <p style={{ fontSize: '0.85rem', color: '#667', marginTop: 0 }}>
+          Cakupan: <strong>{scope}</strong> (mengikuti filter jenis dan cabang, di semua halaman).
+          {search && <><br /><span style={{ color: '#a06800' }}>Kata kunci pencarian &ldquo;{search}&rdquo; tidak dipakai — semua pengajuan menunggu dalam cakupan ini ikut diproses.</span></>}
+        </p>
 
         {(phase === 'options' || phase === 'previewing') && (
           <>

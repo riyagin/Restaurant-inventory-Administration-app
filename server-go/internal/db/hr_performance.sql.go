@@ -170,6 +170,21 @@ func (q *Queries) DeletePerformancePolicy(ctx context.Context, id pgtype.UUID) e
 	return err
 }
 
+const deletePerformanceScoreOverride = `-- name: DeletePerformanceScoreOverride :exec
+DELETE FROM performance_score_overrides
+WHERE employee_id = $1 AND period_month = $2
+`
+
+type DeletePerformanceScoreOverrideParams struct {
+	EmployeeID  pgtype.UUID `json:"employee_id"`
+	PeriodMonth pgtype.Date `json:"period_month"`
+}
+
+func (q *Queries) DeletePerformanceScoreOverride(ctx context.Context, arg *DeletePerformanceScoreOverrideParams) error {
+	_, err := q.db.Exec(ctx, deletePerformanceScoreOverride, arg.EmployeeID, arg.PeriodMonth)
+	return err
+}
+
 const deleteViolation = `-- name: DeleteViolation :exec
 DELETE FROM performance_violations WHERE id = $1
 `
@@ -220,6 +235,33 @@ func (q *Queries) GetPerformanceScore(ctx context.Context, arg *GetPerformanceSc
 		&i.EmployeeID,
 		&i.PeriodMonth,
 		&i.Score,
+	)
+	return &i, err
+}
+
+const getPerformanceScoreOverride = `-- name: GetPerformanceScoreOverride :one
+
+SELECT employee_id, period_month, score, note, set_by, set_at
+FROM performance_score_overrides
+WHERE employee_id = $1 AND period_month = $2
+`
+
+type GetPerformanceScoreOverrideParams struct {
+	EmployeeID  pgtype.UUID `json:"employee_id"`
+	PeriodMonth pgtype.Date `json:"period_month"`
+}
+
+// ── Score overrides (migration 096, superuser backfill) ─────────────────────
+func (q *Queries) GetPerformanceScoreOverride(ctx context.Context, arg *GetPerformanceScoreOverrideParams) (*PerformanceScoreOverride, error) {
+	row := q.db.QueryRow(ctx, getPerformanceScoreOverride, arg.EmployeeID, arg.PeriodMonth)
+	var i PerformanceScoreOverride
+	err := row.Scan(
+		&i.EmployeeID,
+		&i.PeriodMonth,
+		&i.Score,
+		&i.Note,
+		&i.SetBy,
+		&i.SetAt,
 	)
 	return &i, err
 }
@@ -355,7 +397,7 @@ func (q *Queries) ListActivePerformancePoliciesByRule(ctx context.Context, ruleT
 
 const listAttendanceRecordsForDate = `-- name: ListAttendanceRecordsForDate :many
 
-SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_source, check_in_photo_path, device_id, status, is_late, late_minutes, is_early_leave, early_leave_minutes, is_missing_checkout, note, is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch, is_leave_punch, excused_by, review_resolved FROM attendance_records
+SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_source, check_in_photo_path, device_id, status, is_late, late_minutes, is_early_leave, early_leave_minutes, is_missing_checkout, note, is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch, is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill FROM attendance_records
 WHERE date = $1
 `
 
@@ -394,6 +436,8 @@ func (q *Queries) ListAttendanceRecordsForDate(ctx context.Context, date pgtype.
 			&i.IsLeavePunch,
 			&i.ExcusedBy,
 			&i.ReviewResolved,
+			&i.ServedShiftID,
+			&i.IsBackfill,
 		); err != nil {
 			return nil, err
 		}
@@ -622,4 +666,30 @@ func (q *Queries) UpsertPerformanceScore(ctx context.Context, arg *UpsertPerform
 		&i.Score,
 	)
 	return &i, err
+}
+
+const upsertPerformanceScoreOverride = `-- name: UpsertPerformanceScoreOverride :exec
+INSERT INTO performance_score_overrides (employee_id, period_month, score, note, set_by, set_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (employee_id, period_month) DO UPDATE
+SET score = EXCLUDED.score, note = EXCLUDED.note, set_by = EXCLUDED.set_by, set_at = now()
+`
+
+type UpsertPerformanceScoreOverrideParams struct {
+	EmployeeID  pgtype.UUID `json:"employee_id"`
+	PeriodMonth pgtype.Date `json:"period_month"`
+	Score       int32       `json:"score"`
+	Note        string      `json:"note"`
+	SetBy       pgtype.UUID `json:"set_by"`
+}
+
+func (q *Queries) UpsertPerformanceScoreOverride(ctx context.Context, arg *UpsertPerformanceScoreOverrideParams) error {
+	_, err := q.db.Exec(ctx, upsertPerformanceScoreOverride,
+		arg.EmployeeID,
+		arg.PeriodMonth,
+		arg.Score,
+		arg.Note,
+		arg.SetBy,
+	)
+	return err
 }

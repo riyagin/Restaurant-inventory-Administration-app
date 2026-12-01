@@ -32,7 +32,7 @@ func NewAttendanceHandler(pool *pgxpool.Pool, queries *db.Queries) *AttendanceHa
 }
 
 // List — GET /api/hr/attendance?date_from=&date_to=&branch_id=&employee_id=&status=&source=&anomaly_only=
-const noShiftSQL = `(ar.status = 'present' AND NOT EXISTS (
+const noShiftSQL = `(ar.status = 'present' AND ar.served_shift_id IS NULL AND NOT EXISTS (
 		SELECT 1 FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))`
 
 func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +132,11 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		    COALESCE(d.branch_id <> e.branch_id, false) AS is_remote,
 		    db.name AS clock_in_branch_name,
 		    `+noShiftSQL+` AS no_shift,
-		    (SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1) AS face_photo_path
+		    (SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1) AS face_photo_path,
+		    ar.served_shift_id,
+		    (SELECT sd.name FROM shift_definitions sd WHERE sd.id = ar.served_shift_id) AS served_shift_name,
+		    (SELECT sd.name FROM shift_assignments sa JOIN shift_definitions sd ON sd.id = sa.shift_id
+		     WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date) AS rostered_shift_name
 		FROM attendance_records ar
 		JOIN employees e ON e.id = ar.employee_id
 		JOIN branches  b ON b.id = e.branch_id
@@ -187,6 +191,11 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		NoShift bool `json:"no_shift"`
 		// Latest face photo of the employee, for a small avatar on the card.
 		FacePhotoPath pgtype.Text `json:"face_photo_path"`
+		// served_shift_*: a "ganti shift" correction — the shift actually worked,
+		// judged instead of the rostered one (rostered_shift_name).
+		ServedShiftID     pgtype.UUID `json:"served_shift_id"`
+		ServedShiftName   pgtype.Text `json:"served_shift_name"`
+		RosteredShiftName pgtype.Text `json:"rostered_shift_name"`
 	}
 
 	items := []recordRow{}
@@ -201,6 +210,7 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 			&x.IsLeavePunch, &x.ExcusedBy,
 			&x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName,
 			&x.IsRemote, &x.ClockInBranchName, &x.NoShift, &x.FacePhotoPath,
+			&x.ServedShiftID, &x.ServedShiftName, &x.RosteredShiftName,
 		); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal membaca data kehadiran")
 			return

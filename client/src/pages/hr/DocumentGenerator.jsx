@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  generateHrDocument, getHRSettings, getAllEmployees, getEmployee,
+  generateHrDocument, getHRSettings, getEmployee,
   getPositions, getBranches, getDivisions,
   peekHrDocumentNumber, reserveHrDocumentNumber,
   getContractTemplates, createContractTemplate, deleteContractTemplate,
 } from '../../api';
 import SearchSelect from '../../components/SearchSelect';
+import EmployeePicker from '../../components/EmployeePicker';
 
 import { todayWIB } from '../../time';
 // The four document types, with the label shown in the picker and a short note
@@ -82,7 +83,6 @@ export default function DocumentGenerator() {
   const navigate = useNavigate();
   const [f, setF] = useState(emptyForm);
   const [settings, setSettings] = useState(null);
-  const [employees, setEmployees] = useState([]);
   const [positions, setPositions] = useState([]);
   const [branches, setBranches] = useState([]);
   const [divisions, setDivisions] = useState([]);
@@ -104,9 +104,6 @@ export default function DocumentGenerator() {
 
   useEffect(() => {
     getHRSettings().then((r) => setSettings(r.data)).catch(() => {});
-    getAllEmployees({ status: 'active' })
-      .then(setEmployees)
-      .catch(() => {});
     getPositions().then((r) => setPositions(r.data || [])).catch(() => {});
     getBranches().then((r) => setBranches(r.data || [])).catch(() => {});
     getDivisions().then((r) => setDivisions(r.data || [])).catch(() => {});
@@ -136,10 +133,6 @@ export default function DocumentGenerator() {
     refreshNumber();
   }, [refreshNumber, numberClaimed]);
 
-  const employeeOptions = useMemo(
-    () => employees.map((e) => ({ value: e.id, label: e.full_name, sub: [e.employee_code, e.position_name].filter(Boolean).join(' · ') })),
-    [employees],
-  );
   const positionOptions = useMemo(() => positions.map((p) => ({ value: p.name, label: p.name })), [positions]);
   const branchOptions = useMemo(() => branches.map((b) => ({ value: b.name, label: b.name })), [branches]);
   const divisionOptions = useMemo(
@@ -376,13 +369,7 @@ export default function DocumentGenerator() {
         </div>
         <div style={grid}>
           <Field label="Pilih Karyawan" hint="Ketik untuk mencari; data identitas terisi otomatis." full>
-            <SearchSelect
-              options={employeeOptions}
-              value={selectedEmp}
-              onChange={prefillFromEmployee}
-              placeholder="Cari nama atau kode karyawan…"
-              emptyText="Karyawan tidak ditemukan"
-            />
+            <EmployeePicker value={selectedEmp} onChange={prefillFromEmployee} />
           </Field>
           <Field label="Nama Lengkap *"><input value={f.employee_name} onChange={set('employee_name')} /></Field>
           <Field label="Jenis Kelamin">

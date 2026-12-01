@@ -145,3 +145,36 @@ func TestApplyPermissions(t *testing.T) {
 		t.Fatalf("leave changed: %+v", l)
 	}
 }
+
+func TestExcuseServedShift(t *testing.T) {
+	in := time.Date(2026, 11, 20, 14, 40, 0, 0, WIB)
+	cases := []struct {
+		name       string
+		s          AttendanceState
+		wantStatus string
+		wantClean  bool
+	}{
+		{"late on served shift", AttendanceState{Status: "present", ServedShift: true, CheckIn: &in, IsLate: true, LateMinutes: 40}, "present", true},
+		{"half day cleared", AttendanceState{Status: "present", ServedShift: true, IsHalfDay: true, HalfDayType: "late", HalfDayLostMinutes: 90, ExcusedBy: "late_arrival"}, "present", true},
+		{"absent becomes present", AttendanceState{Status: "absent", ServedShift: true}, "present", true},
+		{"no punch not flagged", AttendanceState{Status: "present", ServedShift: true, IsNoPunch: true}, "present", true},
+		{"leave untouched", AttendanceState{Status: "leave", ServedShift: true, IsLeavePunch: true}, "leave", true},
+		{"not served: untouched", AttendanceState{Status: "present", IsLate: true, LateMinutes: 40}, "present", false},
+	}
+	for _, c := range cases {
+		s := c.s
+		ExcuseServedShift(&s)
+		if s.Status != c.wantStatus {
+			t.Errorf("%s: status = %q, want %q", c.name, s.Status, c.wantStatus)
+		}
+		clean := !s.IsLate && s.LateMinutes == 0 && !s.IsEarlyLeave && !s.IsMissingCheckout &&
+			!s.IsMissingCheckin && !s.IsNoPunch && !s.IsHalfDay && s.HalfDayLostMinutes == 0 &&
+			s.ExcusedBy != "late_arrival"
+		if c.wantClean && clean != true {
+			t.Errorf("%s: flags not cleared: %+v", c.name, s)
+		}
+		if !c.wantClean && clean {
+			t.Errorf("%s: flags cleared on a day without a served shift", c.name)
+		}
+	}
+}

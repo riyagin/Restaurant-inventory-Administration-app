@@ -20,6 +20,9 @@ func TestBranchOperatorRoutes(t *testing.T) {
 		"GET /api/hr/attendance",
 		"PUT /api/hr/attendance/" + id,
 		"POST /api/hr/attendance/" + id + "/half-day",
+		"GET /api/hr/attendance/" + id + "/shift-options",
+		"POST /api/hr/attendance/" + id + "/served-shift",
+		"DELETE /api/hr/attendance/" + id + "/served-shift",
 		"GET /api/hr/employees",
 		"GET /api/hr/employees/" + id + "/leave-balance",
 		"POST /api/hr/leave-requests",
@@ -27,6 +30,8 @@ func TestBranchOperatorRoutes(t *testing.T) {
 		"GET /api/hr/kasbons/" + id,
 		"POST /api/hr/kasbons",
 		"POST /api/hr/overtime/" + id + "/cancel",
+		"GET /api/hr/requests",
+		"GET /api/hr/attendance/roster",
 	}
 	deny := []string{
 		// Approvals, in every module.

@@ -55,6 +55,14 @@ type decisionBody struct {
 	Note string `json:"note"`
 }
 
+// cancelLeaveBody: cancel_from (YYYY-MM-DD, optional) is the first day given
+// back; before today it needs confirm_backdated.
+type cancelLeaveBody struct {
+	Note             string `json:"note"`
+	CancelFrom       string `json:"cancel_from"`
+	ConfirmBackdated bool   `json:"confirm_backdated"`
+}
+
 type bulkDecisionBody struct {
 	IDs  []string `json:"ids"`
 	Note string   `json:"note"`

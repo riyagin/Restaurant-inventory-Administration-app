@@ -80,6 +80,13 @@ SET status = $1, decided_by = $2, decided_at = now(), decision_note = $3
 WHERE id = $4
 RETURNING *;
 
+-- name: ShortenLeaveRequest :one
+-- A cancellation that starts after the first day keeps the days already taken.
+UPDATE leave_requests
+SET end_date = sqlc.arg(end_date), day_count = sqlc.arg(day_count)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
 -- name: ListOverlappingRequests :many
 SELECT * FROM leave_requests
 WHERE employee_id = $1
@@ -141,6 +148,12 @@ SELECT EXISTS (
     SELECT 1 FROM attendance_records
     WHERE employee_id = $1 AND date = $2 AND check_in IS NOT NULL
 ) AS exists;
+
+-- name: ReleaseLeaveAttendance :execrows
+-- Turns a cancelled leave day back into an ordinary day; the caller then
+-- rebuilds it from punches (present) or leaves it absent.
+UPDATE attendance_records SET status = 'absent'
+WHERE employee_id = $1 AND date = $2 AND status = 'leave';
 
 -- name: DeleteLeaveAttendanceWithoutCheckIn :exec
 DELETE FROM attendance_records

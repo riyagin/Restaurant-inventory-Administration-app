@@ -99,7 +99,7 @@ SET face_embedding = $2,
 WHERE id = $1;
 
 -- name: ListActiveEmployeesForReconcile :many
-SELECT id, employee_code, full_name, branch_id
+SELECT id, employee_code, full_name, branch_id, join_date
 FROM employees
 WHERE status = 'active';
 
@@ -110,7 +110,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 FROM attendance_records
 WHERE employee_id = $1 AND date = $2;
 
@@ -119,7 +119,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
 FROM attendance_records
 WHERE id = $1;
 
@@ -140,7 +140,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved;
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill;
 
 -- name: UpdateAttendanceRecord :one
 UPDATE attendance_records SET
@@ -169,7 +169,12 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved;
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill;
+
+-- name: SetAttendanceServedShift :exec
+-- The shift an employee actually worked that day (NULL = the rostered one).
+UPDATE attendance_records SET served_shift_id = sqlc.narg(served_shift_id)
+WHERE id = sqlc.arg(id);
 
 -- name: InsertAbsentRecord :exec
 INSERT INTO attendance_records (id, employee_id, date, status)
@@ -190,3 +195,16 @@ WHERE employee_id = $1 AND date >= $2 AND date <= $3 AND status = 'present';
 INSERT INTO fingerprint_imports (id, filename, imported_by, row_count, matched_count)
 VALUES (gen_random_uuid(), $1, $2, $3, $4)
 RETURNING id, filename, imported_by, row_count, matched_count, created_at;
+
+-- name: DeleteAbsentBeforeJoinDate :execrows
+-- An 'absent' day before the employee's join date is not an absence (it was
+-- written before ReconcileAbsent checked the join date). Only punch-less rows
+-- nothing references are removed; run after the range's auto violations are gone.
+DELETE FROM attendance_records ar
+USING employees e
+WHERE e.id = ar.employee_id
+  AND ar.status = 'absent'
+  AND ar.date < e.join_date
+  AND ar.date >= sqlc.arg(from_date) AND ar.date <= sqlc.arg(to_date)
+  AND ar.check_in IS NULL AND ar.check_out IS NULL
+  AND NOT EXISTS (SELECT 1 FROM performance_violations v WHERE v.attendance_record_id = ar.id);

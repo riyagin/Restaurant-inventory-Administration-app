@@ -6,9 +6,10 @@ INSERT INTO leave_quota_usage (leave_request_id, employee_id, date, cost)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (employee_id, date) DO NOTHING;
 
--- name: DeleteLeaveQuotaUsageAfter :exec
+-- name: DeleteLeaveQuotaUsageFrom :exec
+-- Refunds a cancelled leave's allowance for every day on or after from_date.
 DELETE FROM leave_quota_usage
-WHERE leave_request_id = $1 AND date > $2;
+WHERE leave_request_id = sqlc.arg(leave_request_id) AND date >= sqlc.arg(from_date);
 
 -- name: SumLeaveQuotaUsage :one
 SELECT COALESCE(SUM(cost), 0)::int

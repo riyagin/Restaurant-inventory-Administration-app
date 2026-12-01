@@ -2,11 +2,12 @@ import { useEffect, useState, Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getPerformanceScores, getBranches, getEmployeePerformance,
-  createPerformanceViolation, getEmployees, evaluatePerformance, resetAutoViolations,
+  createPerformanceViolation, evaluatePerformance, resetAutoViolations,
   getPerformancePolicies, getServiceCharge,
 } from '../../api';
 
 import { todayWIB } from '../../time';
+import EmployeePicker from '../../components/EmployeePicker';
 import { fmtIDR } from '../../format';
 const RULE_LABELS = {
   late: 'Terlambat',
@@ -147,7 +148,6 @@ function ViolationBreakdown({ employeeId, month }) {
 // evaluation dashboard or attendance correction) — the employee picker is then hidden.
 // `presetDate` (YYYY-MM-DD) prefills the date.
 export function ManualViolationModal({ onClose, onSaved, presetEmployee = null, presetDate = null }) {
-  const [employees, setEmployees] = useState([]);
   const [policies, setPolicies] = useState([]);
   const [form, setForm] = useState({
     employee_id: presetEmployee?.id || '',
@@ -160,15 +160,11 @@ export function ManualViolationModal({ onClose, onSaved, presetEmployee = null, 
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    // The employee list is only needed for the free picker; skip it when preset.
-    if (!presetEmployee) {
-      getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => setEmployees([]));
-    }
     // Only 'manual' policies are hand-applied here; auto policies fire from attendance.
     getPerformancePolicies()
       .then(r => setPolicies((r.data?.data || r.data || []).filter(p => p.rule_type === 'manual' && p.is_active)))
       .catch(() => setPolicies([]));
-  }, [presetEmployee]);
+  }, []);
 
   // Selecting a named policy prefills the points (and the note if still blank).
   const onPolicyChange = (id) => {
@@ -218,10 +214,7 @@ export function ManualViolationModal({ onClose, onSaved, presetEmployee = null, 
             {presetEmployee ? (
               <div style={{ fontWeight: 600, padding: '0.4rem 0' }}>{presetEmployee.label}</div>
             ) : (
-              <select value={form.employee_id} onChange={e => setForm(f => ({ ...f, employee_id: e.target.value }))} required>
-                <option value="">Pilih karyawan…</option>
-                {employees.map(e => <option key={e.id} value={e.id}>{e.full_name} ({e.employee_code})</option>)}
-              </select>
+              <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} required />
             )}
           </div>
           <div className="form-group">

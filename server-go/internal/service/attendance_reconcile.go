@@ -100,6 +100,11 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 	weekday := isoWeekday(dateOnly)
 
 	for _, e := range employees {
+		// Not yet employed: a day before the join date is never an absence.
+		if e.JoinDate.Valid && dateOnly.Before(e.JoinDate.Time) {
+			res.Skipped++
+			continue
+		}
 		sched, err := getSched(e.BranchID)
 		if err != nil {
 			return nil, err

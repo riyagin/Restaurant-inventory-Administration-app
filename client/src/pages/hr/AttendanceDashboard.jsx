@@ -4,6 +4,7 @@ import { getAttendance, getBranches, reconcileAttendance } from '../../api';
 import { fmtTime, todayWIB } from '../../time';
 import { isBranchOperator } from '../../roles';
 import AttendanceGrid from './AttendanceGrid';
+import AttendanceRoster from './AttendanceRoster';
 import PersonAvatar from '../../components/PersonAvatar';
 
 // ── branch colour palette ─────────────────────────────────────────────────────
@@ -263,7 +264,7 @@ function SummaryBar({ rows, activeStatus, onStatusChange }) {
 // ── main page ─────────────────────────────────────────────────────────────────
 
 export default function AttendanceDashboard() {
-  const [view, setView]           = useState('daily'); // 'daily' | 'grid'
+  const [view, setView]           = useState('daily'); // 'daily' | 'roster' | 'grid'
   const [date, setDate]           = useState(todayStr());
   const [branchId, setBranchId]   = useState('');
   const [status, setStatus]       = useState('');
@@ -336,8 +337,9 @@ export default function AttendanceDashboard() {
       {/* ── view toggle ── */}
       <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '1rem' }}>
         {[
-          { key: 'daily', label: '📅 Harian' },
-          { key: 'grid',  label: '📊 Rekap Grid' },
+          { key: 'daily',  label: '📅 Harian' },
+          { key: 'roster', label: '👥 Per Shift / Divisi' },
+          { key: 'grid',   label: '📊 Rekap Grid' },
         ].map(v => (
           <button
             key={v.key}
@@ -352,8 +354,11 @@ export default function AttendanceDashboard() {
       {/* ── grid view ── */}
       {view === 'grid' && <AttendanceGrid />}
 
+      {/* ── per shift / division (who has not arrived) ── */}
+      {view === 'roster' && <AttendanceRoster />}
+
       {/* ── daily view ── */}
-      {view !== 'grid' && <>
+      {view === 'daily' && <>
 
       {/* ── date navigation ── */}
       <div className="card" style={{ marginBottom: '1rem' }}>

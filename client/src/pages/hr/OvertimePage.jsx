@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
-import { getOvertimeRequests, createOvertimeRequest, deleteOvertimeRequest, getEmployees } from '../../api';
+import { getOvertimeRequests, createOvertimeRequest, deleteOvertimeRequest } from '../../api';
+import EmployeePicker from '../../components/EmployeePicker';
 import { isAdminRole } from '../../roles';
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
@@ -13,7 +14,6 @@ export default function OvertimePage() {
   const isAdmin = isAdminRole();
 
   const [requests, setRequests] = useState([]);
-  const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,10 +36,6 @@ export default function OvertimePage() {
       setLoading(false);
     }
   }, [filterMonth, filterEmpId]);
-
-  useEffect(() => {
-    getEmployees().then(r => setEmployees(r.data?.data || [])).catch(() => {});
-  }, []);
 
   useEffect(() => { load(); }, [load]);
 
@@ -95,11 +91,9 @@ export default function OvertimePage() {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         <input type="month" value={filterMonth} onChange={e => setFilterMonth(e.target.value)}
           style={{ padding: 8, borderRadius: 6, border: '1px solid #ccd' }} />
-        <select value={filterEmpId} onChange={e => setFilterEmpId(e.target.value)}
-          style={{ padding: 8, borderRadius: 6, border: '1px solid #ccd', minWidth: 200 }}>
-          <option value="">Semua Karyawan</option>
-          {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-        </select>
+        <div style={{ minWidth: 260 }}>
+          <EmployeePicker value={filterEmpId} onChange={setFilterEmpId} params={{ status: 'all' }} placeholder="Semua karyawan — ketik untuk mencari" />
+        </div>
       </div>
 
       {/* Summary chip */}
@@ -162,11 +156,9 @@ export default function OvertimePage() {
             {formError && <div style={{ background: '#fce8e6', color: '#c5221f', padding: 10, borderRadius: 6, marginBottom: 12, fontSize: 13 }}>{formError}</div>}
             <form onSubmit={handleCreate}>
               <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Karyawan</label>
-              <select value={form.employee_id} onChange={e => setForm(f => ({ ...f, employee_id: e.target.value }))} required
-                style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid #ccd', marginBottom: 12 }}>
-                <option value="">— Pilih Karyawan —</option>
-                {employees.map(emp => <option key={emp.id} value={emp.id}>{emp.full_name} ({emp.employee_code})</option>)}
-              </select>
+              <div style={{ marginBottom: 12 }}>
+                <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} required />
+              </div>
 
               <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Tanggal Lembur</label>
               <input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))} required

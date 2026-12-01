@@ -350,7 +350,7 @@ SELECT ar.date, ar.check_in, ar.check_out,
           - sd.break_minutes)::int, 0)::int AS shift_paid_minutes
 FROM attendance_records ar
 LEFT JOIN shift_assignments sa ON sa.employee_id = ar.employee_id AND sa.date = ar.date
-LEFT JOIN shift_definitions sd ON sd.id = sa.shift_id
+LEFT JOIN shift_definitions sd ON sd.id = COALESCE(ar.served_shift_id, sa.shift_id)
 WHERE ar.employee_id = $1 AND ar.date >= $2 AND ar.date <= $3
   AND ar.status = 'present'
   AND (ar.is_late OR ar.is_early_leave OR ar.is_half_day)
