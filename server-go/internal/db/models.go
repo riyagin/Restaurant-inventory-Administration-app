@@ -471,17 +471,10 @@ type HrImportBatch struct {
 }
 
 type HrPolicySetting struct {
-	ID                    int32              `json:"id"`
-	PayrollCutoffDay      int32              `json:"payroll_cutoff_day"`
-	KasbonWindowStartDay  int32              `json:"kasbon_window_start_day"`
-	KasbonWindowEndDay    int32              `json:"kasbon_window_end_day"`
-	KasbonMaxAmount       int64              `json:"kasbon_max_amount"`
-	KasbonMaxInstallments int32              `json:"kasbon_max_installments"`
-	KasbonPermanentOnly   bool               `json:"kasbon_permanent_only"`
-	KasbonMinScore        int32              `json:"kasbon_min_score"`
-	KasbonPriorityScore   int32              `json:"kasbon_priority_score"`
-	UpdatedBy             pgtype.UUID        `json:"updated_by"`
-	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
+	ID               int32              `json:"id"`
+	PayrollCutoffDay int32              `json:"payroll_cutoff_day"`
+	UpdatedBy        pgtype.UUID        `json:"updated_by"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
 type HrSetting struct {
@@ -918,6 +911,30 @@ type PettyCashCount struct {
 	Variance        pgtype.Int8        `json:"variance"`
 	VarianceNote    string             `json:"variance_note"`
 	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type Policy struct {
+	Code        string             `json:"code"`
+	Category    string             `json:"category"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Version     int32              `json:"version"`
+	Enabled     bool               `json:"enabled"`
+	Params      []byte             `json:"params"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+	SyncedAt    pgtype.Timestamptz `json:"synced_at"`
+}
+
+type PolicyRule struct {
+	PolicyCode  string             `json:"policy_code"`
+	RuleCode    string             `json:"rule_code"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	SortOrder   int32              `json:"sort_order"`
+	Mode        string             `json:"mode"`
+	UpdatedBy   pgtype.UUID        `json:"updated_by"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type PosImport struct {

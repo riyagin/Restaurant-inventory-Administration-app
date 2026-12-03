@@ -9,28 +9,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"inventory-app/server-go/internal/db"
+	"inventory-app/server-go/internal/policy"
+	"inventory-app/server-go/internal/policy/catalog"
 	"inventory-app/server-go/internal/service"
 )
 
-// policyRefusal maps a Kebijakan Kasbon refusal to 422; ok=false when err is
-// some other error.
+// policyRefusal answers a policy refusal with 422; false when err is some
+// other error (the caller then answers 500).
 func policyRefusal(w http.ResponseWriter, err error) bool {
-	if errors.Is(err, service.ErrKasbonPolicy) {
-		respondError(w, http.StatusUnprocessableEntity, err.Error())
-		return true
-	}
-	return false
+	return respondPolicyRefusal(w, err)
 }
 
-// checkKasbonPolicy runs Kebijakan Kasbon for a request. excludeID is the
-// kasbon being edited (zero UUID on create).
-func (h *KasbonHandler) checkKasbonPolicy(r *http.Request, emp *db.GetEmployeeByIDRow, excludeID pgtype.UUID,
-	requestDate time.Time, amount int64, installments []service.InstallmentInput) (string, int, error) {
+// kasbonFacts gathers what Kebijakan Kasbon judges. excludeID is the kasbon
+// being edited (zero UUID on create).
+func (h *KasbonHandler) kasbonFacts(r *http.Request, emp *db.GetEmployeeByIDRow, excludeID pgtype.UUID,
+	requestDate time.Time, amount int64, installments []service.InstallmentInput) (catalog.KasbonRequestFacts, error) {
 	ctx := r.Context()
-	settings, err := service.LoadPolicySettings(ctx, h.queries)
-	if err != nil {
-		return "", 0, err
-	}
 	if !excludeID.Valid {
 		excludeID = pgtype.UUID{Valid: true}
 	}
@@ -38,24 +32,53 @@ func (h *KasbonHandler) checkKasbonPolicy(r *http.Request, emp *db.GetEmployeeBy
 		EmployeeID: emp.ID, ExcludeID: excludeID,
 	})
 	if err != nil {
-		return "", 0, err
+		return catalog.KasbonRequestFacts{}, err
 	}
 	score, err := service.CurrentMonthScore(ctx, h.queries, emp.ID, requestDate)
 	if err != nil {
-		return "", 0, err
+		return catalog.KasbonRequestFacts{}, err
 	}
-	track, err := service.CheckKasbonEligibility(settings, service.KasbonEligibilityInput{
+	return catalog.KasbonRequestFacts{
 		RequestDate:    requestDate,
 		Amount:         amount,
 		EmploymentType: emp.EmploymentType,
 		OpenKasbons:    int(open),
 		Score:          score,
-		Installments:   installments,
-	})
-	return track, score, err
+		Installments:   kasbonInstallmentFacts(installments),
+	}, nil
+}
+
+func kasbonInstallmentFacts(in []service.InstallmentInput) []catalog.KasbonInstallment {
+	out := make([]catalog.KasbonInstallment, len(in))
+	for i, ins := range in {
+		out[i] = catalog.KasbonInstallment{DueMonth: ins.DueMonth, Amount: ins.Amount}
+	}
+	return out
+}
+
+// checkKasbonPolicy runs Kebijakan Kasbon (policy kasbon.request) for a
+// request and returns the approval track and the score it was judged on. A
+// refusal is a *policy.RefusalError (errors.Is(err, policy.ErrRefused)).
+func (h *KasbonHandler) checkKasbonPolicy(r *http.Request, emp *db.GetEmployeeByIDRow, excludeID pgtype.UUID,
+	requestDate time.Time, amount int64, installments []service.InstallmentInput) (string, int, error) {
+	facts, err := h.kasbonFacts(r, emp, excludeID, requestDate, amount, installments)
+	if err != nil {
+		return "", 0, err
+	}
+	d, err := catalog.KasbonRequest.Evaluate(r.Context(), h.queries, facts)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := d.Err(); err != nil {
+		return "", facts.Score, err
+	}
+	return d.Outcome, facts.Score, nil
 }
 
 // Eligibility — GET /api/hr/kasbons/eligibility?employee_id=
+// Previews Kebijakan Kasbon for the form: whether the employee may file
+// today, the track, the warnings (rules in 'warn' mode) and the policy as
+// configured, so the form can show its limits.
 func (h *KasbonHandler) Eligibility(w http.ResponseWriter, r *http.Request) {
 	empID, err := parseUUID(strings.TrimSpace(r.URL.Query().Get("employee_id")))
 	if err != nil {
@@ -72,29 +95,41 @@ func (h *KasbonHandler) Eligibility(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "karyawan tidak ditemukan")
 		return
 	}
-	settings, err := service.LoadPolicySettings(ctx, h.queries)
+	today := service.TodayWIB()
+	facts, err := h.kasbonFacts(r, emp, pgtype.UUID{}, today, 0, nil)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memeriksa kebijakan kasbon")
+		return
+	}
+	d, err := catalog.KasbonRequest.Evaluate(ctx, h.queries, facts)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memuat kebijakan kasbon")
 		return
 	}
-	today := service.TodayWIB()
-	track, score, err := h.checkKasbonPolicy(r, emp, pgtype.UUID{}, today, 0, nil)
-	reason := ""
+	view, err := policy.GetView(ctx, h.queries, catalog.KasbonRequest.Code())
 	if err != nil {
-		if !errors.Is(err, service.ErrKasbonPolicy) {
+		respondError(w, http.StatusInternalServerError, "gagal memuat kebijakan kasbon")
+		return
+	}
+	reason := ""
+	if err := d.Err(); err != nil {
+		var re *policy.RefusalError
+		if !errors.As(err, &re) {
 			respondError(w, http.StatusInternalServerError, "gagal memeriksa kebijakan kasbon")
 			return
 		}
-		reason = err.Error()
+		reason = re.Error()
 	}
 	respondJSON(w, http.StatusOK, map[string]any{
-		"eligible":        reason == "",
+		"eligible":        d.Allowed(),
 		"reason":          reason,
-		"score":           score,
-		"track":           track,
+		"violations":      d.Violations,
+		"warnings":        d.Warnings,
+		"score":           facts.Score,
+		"track":           d.Outcome,
 		"employment_type": emp.EmploymentType,
 		"request_date":    today.Format("2006-01-02"),
-		"settings":        settings,
+		"policy":          view,
 	})
 }
 

@@ -539,9 +539,14 @@ export const createEmployeeWage     = (id, data) => api.post(`/hr/employees/${id
 // Skala grade kinerja: skor bulanan → % dibayar dari komponen yang ikut grade.
 export const getPerformanceGrades  = ()       => api.get('/hr/performance-grades');
 export const savePerformanceGrades = (grades) => api.put('/hr/performance-grades', { grades });
-// Kebijakan HRD settings: payroll cut-off day + Kebijakan Kasbon conditions.
+// Kebijakan HRD settings: payroll cut-off day.
 export const getPolicySettings  = ()     => api.get('/hr/policy-settings');
 export const savePolicySettings = (data) => api.put('/hr/policy-settings', data);
+// Policy registry (Aturan Kebijakan): every HR business policy defined in code,
+// with its on/off switch, parameters and per-rule mode (enforce | warn | off).
+export const getHRPolicies  = ()             => api.get('/hr/policies');
+export const getHRPolicy    = (code)         => api.get(`/hr/policies/${encodeURIComponent(code)}`);
+export const saveHRPolicy   = (code, data)   => api.put(`/hr/policies/${encodeURIComponent(code)}`, data);
 
 // Template gaji per jabatan: isi awal struktur gaji + terapkan massal.
 export const getPositionWageTemplates   = ()                 => api.get('/hr/position-wage-templates');

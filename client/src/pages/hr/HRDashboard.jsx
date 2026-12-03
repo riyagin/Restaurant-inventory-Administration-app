@@ -65,6 +65,7 @@ const groups = (approver) => [
       { to: '/hr/wage-templates', icon: '📋', label: 'Template Gaji Jabatan', desc: 'Gaji pokok & komponen per jabatan' },
       { to: '/hr/attendance/settings', icon: '⚙️', label: 'Pengaturan Absensi', desc: 'Jadwal kerja & hari libur' },
       { to: '/hr/performance/policies', icon: '⚖️', label: 'Kebijakan Kinerja', desc: 'Aturan pelanggaran & poin' },
+      { to: '/hr/policies', icon: '📜', label: 'Aturan Kebijakan', desc: 'Syarat pengajuan (mis. kasbon): wajib, peringatan, nonaktif' },
     ],
   },
 ];

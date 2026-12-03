@@ -22,6 +22,8 @@ import (
 	"inventory-app/server-go/internal/db"
 	"inventory-app/server-go/internal/handler"
 	appmiddleware "inventory-app/server-go/internal/middleware"
+	"inventory-app/server-go/internal/policy"
+	_ "inventory-app/server-go/internal/policy/catalog" // registers every policy
 	"inventory-app/server-go/internal/service"
 )
 
@@ -82,6 +84,13 @@ func main() {
 	log.Println("migrations up to date")
 
 	queries := db.New(pool)
+
+	// Business policies are defined in code (internal/policy/catalog); write
+	// any new policy or rule into the registry tables before serving, so the
+	// admin page lists it. Never overwrites a state an admin has set.
+	if err := policy.Sync(ctx, queries); err != nil {
+		log.Fatalf("failed to sync policy registry: %v", err)
+	}
 
 	// Record the restart in the activity log. Logged here — after the pool and
 	// migrations are up, before the listener starts — so the entry exists even if
@@ -228,6 +237,7 @@ func main() {
 	serviceChargeHandler := handler.NewServiceChargeHandler(pool, queries)
 	leaveHandler := handler.NewLeaveHandler(pool, queries)
 	kasbonHandler := handler.NewKasbonHandler(pool, queries)
+	hrPolicyHandler := handler.NewPolicyHandler(pool, queries, "hr")
 	kasbonHandler.SetUploadsDir(cfg.UploadsDir)
 	payrollHandler := handler.NewPayrollHandler(pool, queries)
 	// Retry sweep for payroll ledger postings. Closing a period queues a
@@ -631,6 +641,10 @@ func main() {
 			// Kebijakan HRD: payroll cut-off day + Kebijakan Kasbon conditions
 			r.Get("/api/hr/policy-settings", hrWagesHandler.GetPolicySettings)
 			r.Put("/api/hr/policy-settings", hrWagesHandler.SavePolicySettings)
+			// Policy registry (Aturan Kebijakan): HR policies' on/off, params, rule modes
+			r.Get("/api/hr/policies", hrPolicyHandler.List)
+			r.Get("/api/hr/policies/{code}", hrPolicyHandler.Get)
+			r.Put("/api/hr/policies/{code}", hrPolicyHandler.Save)
 			// Position (role) wage templates: prefill + bulk apply
 			r.Get("/api/hr/position-wage-templates", hrWagesHandler.ListPositionTemplates)
 			r.Get("/api/hr/position-wage-templates/{positionId}", hrWagesHandler.GetPositionTemplate)

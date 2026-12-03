@@ -17,27 +17,19 @@ import (
 // the configurable performance policies or the grade scale (migration 088):
 //
 //   - payroll cut-off: a period for month M runs 26 (M-1) → 25 M;
-//   - Kebijakan Kasbon: request window, permanent staff only, no running
-//     kasbon, a cap per request, at most two installments starting in the
-//     request month, and a score gate (≥ 90 priority, 70–89 evaluation,
-//     < 70 refused);
 //   - leave that costs pay: unpaid leave (a Saturday/Sunday costs two days'
 //     pay) and sick leave without a doctor's note (one day's pay);
 //   - Insentif Libur Nasional: 2× the daily uang makan, Monday–Friday only.
+//
+// Kebijakan Kasbon is a registered policy (internal/policy/catalog/kasbon.go,
+// migration 097), not a setting here.
 
 // DefaultPolicySettings mirrors the migration defaults; used when the row is
 // missing so the rules degrade to the policy rather than to "no rules".
 func DefaultPolicySettings() *db.HrPolicySetting {
 	return &db.HrPolicySetting{
-		ID:                    1,
-		PayrollCutoffDay:      25,
-		KasbonWindowStartDay:  10,
-		KasbonWindowEndDay:    20,
-		KasbonMaxAmount:       500_000,
-		KasbonMaxInstallments: 2,
-		KasbonPermanentOnly:   true,
-		KasbonMinScore:        70,
-		KasbonPriorityScore:   90,
+		ID:               1,
+		PayrollCutoffDay: 25,
 	}
 }
 
@@ -99,96 +91,7 @@ func ResolvePayrollPeriodBounds(ctx context.Context, q *db.Queries, month time.T
 	return start, end, nil
 }
 
-// ── Kebijakan Kasbon ─────────────────────────────────────────────────────────
-
-// Kasbon approval tracks, stored on kasbons.approval_track.
-const (
-	KasbonTrackPriority   = "priority"   // score ≥ priority threshold: approval eased
-	KasbonTrackEvaluation = "evaluation" // between the thresholds: pending evaluation
-)
-
-// ErrKasbonPolicy wraps every refusal by the kasbon policy (→ HTTP 422).
-var ErrKasbonPolicy = errors.New("pengajuan kasbon tidak memenuhi kebijakan")
-
-// KasbonEligibilityInput is everything the pure check needs.
-type KasbonEligibilityInput struct {
-	RequestDate    time.Time
-	Amount         int64
-	EmploymentType string
-	OpenKasbons    int
-	Score          int // current month's performance score (100 when not yet evaluated)
-	Installments   []InstallmentInput
-}
-
-// CheckKasbonEligibility applies Kebijakan Kasbon and returns the approval
-// track. Every failure wraps ErrKasbonPolicy with the reason in Indonesian.
-func CheckKasbonEligibility(s *db.HrPolicySetting, in KasbonEligibilityInput) (string, error) {
-	fail := func(format string, a ...any) (string, error) {
-		return "", fmt.Errorf("%w: %s", ErrKasbonPolicy, fmt.Sprintf(format, a...))
-	}
-	day := in.RequestDate.Day()
-	if day < int(s.KasbonWindowStartDay) || day > int(s.KasbonWindowEndDay) {
-		return fail("pengajuan hanya dibuka tanggal %d–%d setiap bulan", s.KasbonWindowStartDay, s.KasbonWindowEndDay)
-	}
-	if s.KasbonPermanentOnly && in.EmploymentType != "permanent" {
-		return fail("kasbon hanya untuk karyawan tetap (PKWTT)")
-	}
-	if in.OpenKasbons > 0 {
-		return fail("karyawan masih memiliki kasbon yang belum lunas atau belum diputuskan")
-	}
-	if s.KasbonMaxAmount > 0 && in.Amount > s.KasbonMaxAmount {
-		return fail("nominal maksimal Rp%s per pengajuan", formatRupiahPlain(s.KasbonMaxAmount))
-	}
-	if err := CheckKasbonInstallmentPolicy(s, in.RequestDate, in.Installments); err != nil {
-		return "", err
-	}
-	switch {
-	case in.Score < int(s.KasbonMinScore):
-		return fail("nilai poin bulan ini %d (di bawah %d) — tidak disetujui", in.Score, s.KasbonMinScore)
-	case in.Score >= int(s.KasbonPriorityScore):
-		return KasbonTrackPriority, nil
-	default:
-		return KasbonTrackEvaluation, nil
-	}
-}
-
-// CheckKasbonInstallmentPolicy: at most KasbonMaxInstallments salary
-// deductions, the first in the request month (Ketentuan Pembayaran Kasbon 1–2).
-// Also applied when an approver adjusts the split.
-func CheckKasbonInstallmentPolicy(s *db.HrPolicySetting, requestDate time.Time, installments []InstallmentInput) error {
-	if n := len(installments); n > int(s.KasbonMaxInstallments) {
-		return fmt.Errorf("%w: cicilan maksimal %d kali pemotongan gaji", ErrKasbonPolicy, s.KasbonMaxInstallments)
-	}
-	reqMonth := FirstOfMonth(requestDate)
-	startsInRequestMonth := false
-	for _, ins := range installments {
-		diff := monthsBetween(reqMonth, FirstOfMonth(ins.DueMonth))
-		if diff < 0 || diff >= int(s.KasbonMaxInstallments) {
-			return fmt.Errorf("%w: pemotongan cicilan dimulai pada bulan pengajuan dan selesai dalam %d bulan",
-				ErrKasbonPolicy, s.KasbonMaxInstallments)
-		}
-		if diff == 0 {
-			startsInRequestMonth = true
-		}
-	}
-	if len(installments) > 0 && !startsInRequestMonth {
-		return fmt.Errorf("%w: pemotongan cicilan pertama harus pada bulan pengajuan", ErrKasbonPolicy)
-	}
-	return nil
-}
-
-// formatRupiahPlain renders 500000 as "500.000".
-func formatRupiahPlain(v int64) string {
-	s := fmt.Sprintf("%d", v)
-	out := []byte{}
-	for i, c := range []byte(s) {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			out = append(out, '.')
-		}
-		out = append(out, c)
-	}
-	return string(out)
-}
+// ── Kasbon score gate input ──────────────────────────────────────────────────
 
 // CurrentMonthScore is the employee's running score for the month containing
 // date: 100 when nothing has been evaluated yet (everyone starts the month at

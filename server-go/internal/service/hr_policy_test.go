@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,66 +49,7 @@ func TestPayrollPeriodBounds(t *testing.T) {
 	}
 }
 
-func TestCheckKasbonEligibility(t *testing.T) {
-	s := DefaultPolicySettings()
-	ok := KasbonEligibilityInput{
-		RequestDate:    pd("2026-11-15"),
-		Amount:         500_000,
-		EmploymentType: "permanent",
-		Score:          95,
-		Installments: []InstallmentInput{
-			{DueMonth: pd("2026-11-01"), Amount: 250_000},
-			{DueMonth: pd("2026-12-01"), Amount: 250_000},
-		},
-	}
-	if track, err := CheckKasbonEligibility(s, ok); err != nil || track != KasbonTrackPriority {
-		t.Fatalf("eligible request: track=%q err=%v", track, err)
-	}
-
-	mod := func(f func(*KasbonEligibilityInput)) KasbonEligibilityInput {
-		in := ok
-		in.Installments = append([]InstallmentInput(nil), ok.Installments...)
-		f(&in)
-		return in
-	}
-	refusals := []struct {
-		name string
-		in   KasbonEligibilityInput
-		want string
-	}{
-		{"before window", mod(func(i *KasbonEligibilityInput) { i.RequestDate = pd("2026-11-09") }), "tanggal 10–20"},
-		{"after window", mod(func(i *KasbonEligibilityInput) { i.RequestDate = pd("2026-11-21") }), "tanggal 10–20"},
-		{"contract", mod(func(i *KasbonEligibilityInput) { i.EmploymentType = "contract" }), "PKWTT"},
-		{"running kasbon", mod(func(i *KasbonEligibilityInput) { i.OpenKasbons = 1 }), "belum lunas"},
-		{"over cap", mod(func(i *KasbonEligibilityInput) { i.Amount = 500_001 }), "500.000"},
-		{"three installments", mod(func(i *KasbonEligibilityInput) {
-			i.Installments = append(i.Installments, InstallmentInput{DueMonth: pd("2027-01-01"), Amount: 1})
-		}), "maksimal 2"},
-		{"starts next month", mod(func(i *KasbonEligibilityInput) {
-			i.Installments = []InstallmentInput{{DueMonth: pd("2026-12-01"), Amount: 500_000}}
-		}), "bulan pengajuan"},
-		{"tier C", mod(func(i *KasbonEligibilityInput) { i.Score = 69 }), "tidak disetujui"},
-	}
-	for _, c := range refusals {
-		_, err := CheckKasbonEligibility(s, c.in)
-		if !errors.Is(err, ErrKasbonPolicy) || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want ErrKasbonPolicy containing %q", c.name, err, c.want)
-		}
-	}
-
-	if track, err := CheckKasbonEligibility(s, mod(func(i *KasbonEligibilityInput) { i.Score = 70 })); err != nil || track != KasbonTrackEvaluation {
-		t.Errorf("score 70: track=%q err=%v, want evaluation", track, err)
-	}
-	if track, err := CheckKasbonEligibility(s, mod(func(i *KasbonEligibilityInput) { i.Score = 90 })); err != nil || track != KasbonTrackPriority {
-		t.Errorf("score 90: track=%q err=%v, want priority", track, err)
-	}
-	// A cap of 0 means no cap.
-	noCap := *s
-	noCap.KasbonMaxAmount = 0
-	if _, err := CheckKasbonEligibility(&noCap, mod(func(i *KasbonEligibilityInput) { i.Amount = 5_000_000 })); err != nil {
-		t.Errorf("no cap: %v", err)
-	}
-}
+// Kebijakan Kasbon is tested in internal/policy/catalog (kasbon_test.go).
 
 func TestLeaveViolationRule(t *testing.T) {
 	cases := []struct {

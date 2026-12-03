@@ -48,6 +48,8 @@ import (
 	"inventory-app/server-go/internal/db"
 	"inventory-app/server-go/internal/handler"
 	"inventory-app/server-go/internal/middleware"
+	"inventory-app/server-go/internal/policy"
+	"inventory-app/server-go/internal/policy/catalog"
 	"inventory-app/server-go/internal/service"
 )
 
@@ -215,6 +217,9 @@ func main() {
 		log.Fatal(err)
 	}
 	m.Close()
+	// What the API does on start: write the code-defined policies into the
+	// registry (migration 097 carried the 088 kasbon settings across).
+	must(policy.Sync(ctx, s.q))
 	s.checkMigration()
 
 	fmt.Println("\n[3] Settings and grade scale through the HTTP handlers")
@@ -266,6 +271,8 @@ func (s *simr) buildRouter() {
 	r.Put("/grades", wh.SaveGrades)
 	r.Get("/policy", wh.GetPolicySettings)
 	r.Put("/policy", wh.SavePolicySettings)
+	poh := handler.NewPolicyHandler(s.pool, s.q, "hr")
+	r.Put("/policies/{code}", poh.Save)
 	lh := handler.NewLeaveHandler(s.pool, s.q)
 	r.Post("/leave", lh.CreateLeaveRequest)
 	r.Get("/leave", lh.ListLeaveRequests)
@@ -421,11 +428,26 @@ func (s *simr) checkMigration() {
 	s.expect("Migrasi 088", "Baris gaji lama: tarif libur = gaji harian", dailyRate, rate)
 	set, err := s.q.GetHRPolicySettings(s.ctx)
 	must(err)
-	s.expect("Migrasi 088", "Pengaturan default (cut-off, kasbon)",
-		"25 / 10–20 / 500000 / 2× / PKWTT / 70 / 90",
-		fmt.Sprintf("%d / %d–%d / %d / %d× / %s / %d / %d", set.PayrollCutoffDay, set.KasbonWindowStartDay, set.KasbonWindowEndDay,
-			set.KasbonMaxAmount, set.KasbonMaxInstallments, map[bool]string{true: "PKWTT", false: "semua"}[set.KasbonPermanentOnly],
-			set.KasbonMinScore, set.KasbonPriorityScore))
+	s.expect("Migrasi 088", "Pengaturan default cut-off", int32(25), set.PayrollCutoffDay)
+	// Migration 097 moved Kebijakan Kasbon into the policy registry.
+	kv, err := policy.GetView(s.ctx, s.q, catalog.KasbonRequest.Code())
+	must(err)
+	val := map[string]int64{}
+	for _, p := range kv.Params {
+		val[p.Key] = p.Value
+	}
+	mode := map[string]policy.Mode{}
+	for _, r := range kv.Rules {
+		mode[r.Code] = r.Mode
+	}
+	s.expect("Migrasi 097", "Kebijakan Kasbon dipindah ke registri (default 088)",
+		"10–20 / 500000 / 2× / 70 / 90",
+		fmt.Sprintf("%d–%d / %d / %d× / %d / %d", val["window_start_day"], val["window_end_day"],
+			val["max_amount"], val["max_installments"], val["min_score"], val["priority_score"]))
+	s.expect("Migrasi 097", "Aturan kasbon: periode = peringatan, lainnya wajib",
+		"warn enforce enforce enforce enforce enforce",
+		fmt.Sprintf("%s %s %s %s %s %s", mode["request_window"], mode["permanent_only"], mode["no_open_kasbon"],
+			mode["max_amount"], mode["installments"], mode["min_score"]))
 }
 
 func (s *simr) settingsAndGrades() {
@@ -734,11 +756,16 @@ func (s *simr) kasbon(today time.Time) {
 
 	// Keep today inside the window for the main cases, whatever day this runs.
 	day := today.Day()
+	// Kebijakan Kasbon is edited through the policy registry (migration 097).
+	windowMode := policy.ModeWarn
 	setWindow := func(a, b int) {
-		code, _, raw := s.call("PUT", "/policy", map[string]any{
-			"payroll_cutoff_day": 25, "kasbon_window_start_day": a, "kasbon_window_end_day": b,
-			"kasbon_max_amount": 500000, "kasbon_max_installments": 2, "kasbon_permanent_only": true,
-			"kasbon_min_score": 70, "kasbon_priority_score": 90,
+		code, _, raw := s.call("PUT", "/policies/kasbon.request", map[string]any{
+			"enabled": true,
+			"params": map[string]any{
+				"window_start_day": a, "window_end_day": b, "max_amount": 500000,
+				"max_installments": 2, "min_score": 70, "priority_score": 90,
+			},
+			"modes": map[string]any{"request_window": windowMode},
 		})
 		if code != 200 {
 			log.Fatalf("set window: %d %s", code, raw)
@@ -815,15 +842,24 @@ func (s *simr) kasbon(today time.Time) {
 	c, _, raw = create("E03", 300_000, reqM, nil)
 	s.expect(area, "K12 E03 Rp300.000 dipotong bulan ini → diterima", 201, c)
 
-	// Window: close it around today.
-	if day > 1 {
-		setWindow(1, day-1)
-	} else {
-		setWindow(2, 31)
+	// Window: close it around today. Enforced, it refuses; in 'warn' (the
+	// default since the window became guidance only) the same request passes.
+	closeWindow := func() {
+		if day > 1 {
+			setWindow(1, day-1)
+		} else {
+			setWindow(2, 31)
+		}
 	}
+	windowMode = policy.ModeEnforce
+	closeWindow()
 	c, _, raw = create("E05", 100_000, reqM, nil)
-	s.expect(area, "K13 E05 di luar periode pengajuan → ditolak", 422, c)
+	s.expect(area, "K13 E05 di luar periode pengajuan, aturan wajib → ditolak", 422, c)
 	s.expectContains(area, "K13 alasan", "pengajuan hanya dibuka", raw)
+	windowMode = policy.ModeWarn
+	closeWindow()
+	c, _, raw = create("E05", 100_000, reqM, nil)
+	s.expect(area, "K14 E05 di luar periode pengajuan, aturan peringatan → diterima", 201, c)
 	setWindow(10, 20)
 	_ = raw
 }

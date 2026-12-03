@@ -82,12 +82,18 @@ export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) 
     return () => { live = false; };
   }, [form.employee_id]);
 
-  const policy = elig?.settings;
-  const maxInstallments = policy?.kasbon_max_installments ?? MAX_REPAYMENT_MONTHS;
+  // Kebijakan Kasbon as configured on Aturan Kebijakan (policy kasbon.request).
+  // A limit only applies here when its rule is enforced; the server re-checks.
+  const policy = elig?.policy;
+  const param = (key) => policy?.params?.find(p => p.key === key)?.value;
+  const ruleMode = (code) => (policy && policy.enabled ? policy.rules?.find(r => r.code === code)?.mode : 'off') || 'off';
+  const maxInstallments = ruleMode('installments') === 'enforce'
+    ? Number(param('max_installments') || MAX_REPAYMENT_MONTHS) : MAX_REPAYMENT_MONTHS;
   // Deductions start in the request month and end within maxInstallments months.
   const monthChoices = MONTH_OPTIONS.slice(0, Math.max(1, maxInstallments));
-  const maxAmount = Number(policy?.kasbon_max_amount || 0);
+  const maxAmount = ruleMode('max_amount') === 'enforce' ? Number(param('max_amount') || 0) : 0;
   const overCap = maxAmount > 0 && Number(form.amount || 0) > maxAmount;
+  const windowMode = ruleMode('request_window');
 
   const total = Number(form.amount || 0);
   const splitSum = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
@@ -184,11 +190,16 @@ export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) 
                 : 'Persetujuan menunggu evaluasi'}
             </div>
             <div>Nilai poin bulan ini: <strong>{elig.score}</strong>{!elig.eligible && <> · {elig.reason.replace(/^pengajuan kasbon tidak memenuhi kebijakan: /, '')}</>}</div>
-            {policy && (
+            {(elig.warnings || []).map(w => (
+              <div key={w.rule} style={{ color: '#8a5300', marginTop: 2 }}>⚠ {w.message} (peringatan, tidak menghalangi)</div>
+            ))}
+            {policy?.enabled && (
               <div style={{ color: '#667', marginTop: 2 }}>
-                Pengajuan tgl {policy.kasbon_window_start_day}–{policy.kasbon_window_end_day}
-                {maxAmount > 0 && <> · maks {fmtIDR(maxAmount)}</>}
-                {' '}· maks {policy.kasbon_max_installments}× potong gaji, mulai bulan pengajuan
+                {[
+                  windowMode !== 'off' && `Pengajuan tgl ${param('window_start_day')}–${param('window_end_day')}${windowMode === 'warn' ? ' (panduan)' : ''}`,
+                  maxAmount > 0 && `maks ${fmtIDR(maxAmount)}`,
+                  ruleMode('installments') === 'enforce' && `maks ${maxInstallments}× potong gaji, mulai bulan pengajuan`,
+                ].filter(Boolean).join(' · ')}
               </div>
             )}
           </div>

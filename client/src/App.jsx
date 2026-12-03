@@ -72,6 +72,7 @@ import ServiceCharge from './pages/hr/ServiceCharge';
 import EvaluationAdjustments from './pages/hr/EvaluationAdjustments';
 import BackfillHistory from './pages/hr/BackfillHistory';
 import PerformancePolicies from './pages/hr/PerformancePolicies';
+import PolicyRules from './pages/hr/PolicyRules';
 import Requests from './pages/hr/Requests';
 import KasbonDashboard from './pages/hr/KasbonDashboard';
 import KasbonForm from './pages/hr/KasbonForm';
@@ -261,6 +262,7 @@ const HR_GROUPS = [
     ['/hr/wage-templates', 'Template Gaji Jabatan'],
     ['/hr/attendance/settings', 'Pengaturan Absensi'],
     ['/hr/performance/policies', 'Kebijakan Kinerja'],
+    ['/hr/policies', 'Aturan Kebijakan'],
   ] },
 ];
 
@@ -616,6 +618,7 @@ export default function App() {
                 <Route path="/hr/performance/adjustments" element={<RequireHR><EvaluationAdjustments /></RequireHR>} />
                 <Route path="/hr/backfill" element={<RequireSuperuser><BackfillHistory /></RequireSuperuser>} />
                 <Route path="/hr/performance/policies" element={<RequireHR><PerformancePolicies /></RequireHR>} />
+                <Route path="/hr/policies" element={<RequireHR><PolicyRules /></RequireHR>} />
                 <Route path="/hr/requests" element={<RequireBranchHR><Requests /></RequireBranchHR>} />
                 <Route path="/hr/approvals" element={<RequireHR><Approvals /></RequireHR>} />
                 {/* back-compat: old leave/overtime links land on the merged requests screen */}

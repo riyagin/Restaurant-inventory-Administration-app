@@ -6,20 +6,12 @@
 SELECT * FROM hr_policy_settings WHERE id = 1;
 
 -- name: UpdateHRPolicySettings :one
-INSERT INTO hr_policy_settings (
-  id, payroll_cutoff_day, kasbon_window_start_day, kasbon_window_end_day,
-  kasbon_max_amount, kasbon_max_installments, kasbon_permanent_only,
-  kasbon_min_score, kasbon_priority_score, updated_by, updated_at)
-VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+-- Only the payroll cut-off lives here; Kebijakan Kasbon moved to the policy
+-- registry (migration 097, policy code kasbon.request).
+INSERT INTO hr_policy_settings (id, payroll_cutoff_day, updated_by, updated_at)
+VALUES (1, $1, $2, now())
 ON CONFLICT (id) DO UPDATE
 SET payroll_cutoff_day = EXCLUDED.payroll_cutoff_day,
-    kasbon_window_start_day = EXCLUDED.kasbon_window_start_day,
-    kasbon_window_end_day = EXCLUDED.kasbon_window_end_day,
-    kasbon_max_amount = EXCLUDED.kasbon_max_amount,
-    kasbon_max_installments = EXCLUDED.kasbon_max_installments,
-    kasbon_permanent_only = EXCLUDED.kasbon_permanent_only,
-    kasbon_min_score = EXCLUDED.kasbon_min_score,
-    kasbon_priority_score = EXCLUDED.kasbon_priority_score,
     updated_by = EXCLUDED.updated_by,
     updated_at = now()
 RETURNING *;

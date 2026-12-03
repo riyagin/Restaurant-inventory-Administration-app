@@ -119,7 +119,7 @@ func (q *Queries) GetApprovedLeaveOnDate(ctx context.Context, arg *GetApprovedLe
 const getHRPolicySettings = `-- name: GetHRPolicySettings :one
 
 
-SELECT id, payroll_cutoff_day, kasbon_window_start_day, kasbon_window_end_day, kasbon_max_amount, kasbon_max_installments, kasbon_permanent_only, kasbon_min_score, kasbon_priority_score, updated_by, updated_at FROM hr_policy_settings WHERE id = 1
+SELECT id, payroll_cutoff_day, updated_by, updated_at FROM hr_policy_settings WHERE id = 1
 `
 
 // Kebijakan HRD alignment (migration 088).
@@ -130,13 +130,6 @@ func (q *Queries) GetHRPolicySettings(ctx context.Context) (*HrPolicySetting, er
 	err := row.Scan(
 		&i.ID,
 		&i.PayrollCutoffDay,
-		&i.KasbonWindowStartDay,
-		&i.KasbonWindowEndDay,
-		&i.KasbonMaxAmount,
-		&i.KasbonMaxInstallments,
-		&i.KasbonPermanentOnly,
-		&i.KasbonMinScore,
-		&i.KasbonPriorityScore,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
 	)
@@ -624,60 +617,28 @@ func (q *Queries) SetPayrollLineHolidayRate(ctx context.Context, arg *SetPayroll
 }
 
 const updateHRPolicySettings = `-- name: UpdateHRPolicySettings :one
-INSERT INTO hr_policy_settings (
-  id, payroll_cutoff_day, kasbon_window_start_day, kasbon_window_end_day,
-  kasbon_max_amount, kasbon_max_installments, kasbon_permanent_only,
-  kasbon_min_score, kasbon_priority_score, updated_by, updated_at)
-VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+INSERT INTO hr_policy_settings (id, payroll_cutoff_day, updated_by, updated_at)
+VALUES (1, $1, $2, now())
 ON CONFLICT (id) DO UPDATE
 SET payroll_cutoff_day = EXCLUDED.payroll_cutoff_day,
-    kasbon_window_start_day = EXCLUDED.kasbon_window_start_day,
-    kasbon_window_end_day = EXCLUDED.kasbon_window_end_day,
-    kasbon_max_amount = EXCLUDED.kasbon_max_amount,
-    kasbon_max_installments = EXCLUDED.kasbon_max_installments,
-    kasbon_permanent_only = EXCLUDED.kasbon_permanent_only,
-    kasbon_min_score = EXCLUDED.kasbon_min_score,
-    kasbon_priority_score = EXCLUDED.kasbon_priority_score,
     updated_by = EXCLUDED.updated_by,
     updated_at = now()
-RETURNING id, payroll_cutoff_day, kasbon_window_start_day, kasbon_window_end_day, kasbon_max_amount, kasbon_max_installments, kasbon_permanent_only, kasbon_min_score, kasbon_priority_score, updated_by, updated_at
+RETURNING id, payroll_cutoff_day, updated_by, updated_at
 `
 
 type UpdateHRPolicySettingsParams struct {
-	PayrollCutoffDay      int32       `json:"payroll_cutoff_day"`
-	KasbonWindowStartDay  int32       `json:"kasbon_window_start_day"`
-	KasbonWindowEndDay    int32       `json:"kasbon_window_end_day"`
-	KasbonMaxAmount       int64       `json:"kasbon_max_amount"`
-	KasbonMaxInstallments int32       `json:"kasbon_max_installments"`
-	KasbonPermanentOnly   bool        `json:"kasbon_permanent_only"`
-	KasbonMinScore        int32       `json:"kasbon_min_score"`
-	KasbonPriorityScore   int32       `json:"kasbon_priority_score"`
-	UpdatedBy             pgtype.UUID `json:"updated_by"`
+	PayrollCutoffDay int32       `json:"payroll_cutoff_day"`
+	UpdatedBy        pgtype.UUID `json:"updated_by"`
 }
 
+// Only the payroll cut-off lives here; Kebijakan Kasbon moved to the policy
+// registry (migration 097, policy code kasbon.request).
 func (q *Queries) UpdateHRPolicySettings(ctx context.Context, arg *UpdateHRPolicySettingsParams) (*HrPolicySetting, error) {
-	row := q.db.QueryRow(ctx, updateHRPolicySettings,
-		arg.PayrollCutoffDay,
-		arg.KasbonWindowStartDay,
-		arg.KasbonWindowEndDay,
-		arg.KasbonMaxAmount,
-		arg.KasbonMaxInstallments,
-		arg.KasbonPermanentOnly,
-		arg.KasbonMinScore,
-		arg.KasbonPriorityScore,
-		arg.UpdatedBy,
-	)
+	row := q.db.QueryRow(ctx, updateHRPolicySettings, arg.PayrollCutoffDay, arg.UpdatedBy)
 	var i HrPolicySetting
 	err := row.Scan(
 		&i.ID,
 		&i.PayrollCutoffDay,
-		&i.KasbonWindowStartDay,
-		&i.KasbonWindowEndDay,
-		&i.KasbonMaxAmount,
-		&i.KasbonMaxInstallments,
-		&i.KasbonPermanentOnly,
-		&i.KasbonMinScore,
-		&i.KasbonPriorityScore,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
 	)

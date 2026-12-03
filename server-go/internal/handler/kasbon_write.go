@@ -85,8 +85,8 @@ func (h *KasbonHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Kebijakan Kasbon: window, PKWTT, no running kasbon, cap, installments and
-	// the score gate. The track is frozen on the kasbon for the approver.
+	// Kebijakan Kasbon (policy kasbon.request): every rule as configured on
+	// Aturan Kebijakan. The track is frozen on the kasbon for the approver.
 	track, score, err := h.checkKasbonPolicy(r, emp, pgtype.UUID{}, requestDateRaw, body.Amount, installments)
 	if err != nil {
 		if !policyRefusal(w, err) {
