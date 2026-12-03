@@ -280,7 +280,7 @@ func hrNotifications(ctx context.Context, pool *pgxpool.Pool, today time.Time) (
 		SELECT count(*) FROM employees
 		WHERE status = 'active' AND employment_type = 'contract'
 		  AND contract_end_date IS NOT NULL
-		  AND contract_end_date BETWEEN $1 AND $1 + INTERVAL '30 days'`, today).Scan(&expiring)
+		  AND contract_end_date BETWEEN $1::date AND $1::date + 30`, today).Scan(&expiring)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +303,7 @@ func hrNotifications(ctx context.Context, pool *pgxpool.Pool, today time.Time) (
 		SELECT count(*) FROM employees
 		WHERE status = 'active' AND employment_type = 'probation'
 		  AND contract_end_date IS NOT NULL
-		  AND contract_end_date <= $1 + INTERVAL '7 days'`, today).Scan(&probation)
+		  AND contract_end_date <= $1::date + 7`, today).Scan(&probation)
 	if err != nil {
 		return nil, err
 	}
