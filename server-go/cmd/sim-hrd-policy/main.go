@@ -14,7 +14,6 @@
 //   - the evaluation with the current 4-day absence grace and with grace 0;
 //   - payroll periods across the switch from calendar month to the 26–25
 //     cut-off, and the October lines (tiers, leave pay cut, holiday incentive);
-//   - Kebijakan Kasbon through the kasbon endpoints.
 //
 // Usage (from server-go/):
 //
@@ -49,7 +48,6 @@ import (
 	"inventory-app/server-go/internal/handler"
 	"inventory-app/server-go/internal/middleware"
 	"inventory-app/server-go/internal/policy"
-	"inventory-app/server-go/internal/policy/catalog"
 	"inventory-app/server-go/internal/service"
 )
 
@@ -241,9 +239,6 @@ func main() {
 	s.checkLines(lines)
 	s.reviewHoliday(lines)
 
-	fmt.Println("\n[6] Kebijakan Kasbon")
-	s.kasbon(today)
-
 	writeReport(*out, today, s, grace4, grace0, lines)
 	pass, fail := 0, 0
 	for _, c := range s.checks {
@@ -281,11 +276,6 @@ func (s *simr) buildRouter() {
 	ph := handler.NewPayrollHandler(s.pool, s.q)
 	r.Post("/periods", ph.CreatePeriod)
 	r.Post("/lines/{id}/review", ph.ReviewLine)
-	kh := handler.NewKasbonHandler(s.pool, s.q)
-	r.Post("/kasbons", kh.Create)
-	r.Get("/kasbons/eligibility", kh.Eligibility)
-	r.Get("/kasbons/{id}", kh.Get)
-	r.Post("/kasbons/{id}/approve", kh.Approve)
 	s.router = r
 }
 
@@ -429,25 +419,6 @@ func (s *simr) checkMigration() {
 	set, err := s.q.GetHRPolicySettings(s.ctx)
 	must(err)
 	s.expect("Migrasi 088", "Pengaturan default cut-off", int32(25), set.PayrollCutoffDay)
-	// Migration 097 moved Kebijakan Kasbon into the policy registry.
-	kv, err := policy.GetView(s.ctx, s.q, catalog.KasbonRequest.Code())
-	must(err)
-	val := map[string]int64{}
-	for _, p := range kv.Params {
-		val[p.Key] = p.Value
-	}
-	mode := map[string]policy.Mode{}
-	for _, r := range kv.Rules {
-		mode[r.Code] = r.Mode
-	}
-	s.expect("Migrasi 097", "Kebijakan Kasbon dipindah ke registri (default 088)",
-		"10–20 / 500000 / 2× / 70 / 90",
-		fmt.Sprintf("%d–%d / %d / %d× / %d / %d", val["window_start_day"], val["window_end_day"],
-			val["max_amount"], val["max_installments"], val["min_score"], val["priority_score"]))
-	s.expect("Migrasi 097", "Aturan kasbon: periode = peringatan, lainnya wajib",
-		"warn enforce enforce enforce enforce enforce",
-		fmt.Sprintf("%s %s %s %s %s %s", mode["request_window"], mode["permanent_only"], mode["no_open_kasbon"],
-			mode["max_amount"], mode["installments"], mode["min_score"]))
 }
 
 func (s *simr) settingsAndGrades() {
@@ -738,130 +709,6 @@ func (s *simr) reviewHoliday(lines map[string]*line) {
 	var amt int64
 	must(s.pool.QueryRow(s.ctx, `SELECT public_holiday_amount FROM payroll_lines WHERE id=$1`, l.ID).Scan(&amt))
 	s.expect("Gaji Oktober E08", "Review ulang: insentif libur tetap 2 × uang makan", 2*mealRate, amt)
-}
-
-// ── Kasbon ──────────────────────────────────────────────────────────────────
-
-func (s *simr) kasbon(today time.Time) {
-	reqM := service.FirstOfMonth(today)
-	nextM := reqM.AddDate(0, 1, 0)
-	ym := func(t time.Time) string { return t.Format("2006-01") }
-	month := reqM.Format("2006-01-02")
-
-	// Running score this month: E02 80 (evaluation), E04 60 (refused).
-	s.exec(`INSERT INTO performance_scores (employee_id, period_month, score) VALUES ($1,$3,80), ($2,$3,60)`,
-		s.emp["E02"], s.emp["E04"], month)
-	var fund pgtype.UUID
-	must(s.pool.QueryRow(s.ctx, `INSERT INTO accounts (name, account_number, account_type) VALUES ('Kas Simulasi', 11999, 'asset') RETURNING id`).Scan(&fund))
-
-	// Keep today inside the window for the main cases, whatever day this runs.
-	day := today.Day()
-	// Kebijakan Kasbon is edited through the policy registry (migration 097).
-	windowMode := policy.ModeWarn
-	setWindow := func(a, b int) {
-		code, _, raw := s.call("PUT", "/policies/kasbon.request", map[string]any{
-			"enabled": true,
-			"params": map[string]any{
-				"window_start_day": a, "window_end_day": b, "max_amount": 500000,
-				"max_installments": 2, "min_score": 70, "priority_score": 90,
-			},
-			"modes": map[string]any{"request_window": windowMode},
-		})
-		if code != 200 {
-			log.Fatalf("set window: %d %s", code, raw)
-		}
-	}
-	if day < 10 || day > 20 {
-		setWindow(min(day, 10), max(day, 20))
-		s.logf("hari ini tgl %d di luar 10–20: jendela dilebarkan sementara ke %d–%d untuk kasus lain", day, min(day, 10), max(day, 20))
-	}
-
-	type inst struct {
-		DueMonth string `json:"due_month"`
-		Amount   int64  `json:"amount"`
-	}
-	create := func(code string, amount int64, resolution time.Time, installments []inst) (int, map[string]any, string) {
-		body := map[string]any{
-			"employee_id": uid(s.emp[code]), "amount": amount, "details": "Simulasi", "sending_method": "Tunai",
-			"fund_source_account_id": uid(fund), "resolution_month": ym(resolution),
-		}
-		if installments != nil {
-			body["installments"] = installments
-		}
-		return s.call("POST", "/kasbons", body)
-	}
-	const area = "Kasbon"
-
-	c, b, raw := create("E01", 500_000, nextM, []inst{{ym(reqM), 250_000}, {ym(nextM), 250_000}})
-	s.expect(area, "K1 E01 Rp500.000, 2 cicilan mulai bulan ini → diterima", 201, c)
-	k1 := fmt.Sprint(b["id"])
-	_, _, raw = s.call("GET", "/kasbons/"+k1, nil)
-	s.expectContains(area, "K1 jalur prioritas (poin 100)", `"approval_track":"priority"`, raw)
-
-	c, _, raw = create("E01", 100_000, reqM, nil)
-	s.expect(area, "K2 E01 kasbon kedua saat K1 belum lunas → ditolak", 422, c)
-	s.expectContains(area, "K2 alasan", "belum lunas", raw)
-
-	c, _, raw = create("E03", 600_000, reqM, nil)
-	s.expect(area, "K3 E03 Rp600.000 → ditolak", 422, c)
-	s.expectContains(area, "K3 alasan", "500.000", raw)
-
-	c, _, raw = create("E03", 300_000, nextM.AddDate(0, 1, 0),
-		[]inst{{ym(reqM), 100_000}, {ym(nextM), 100_000}, {ym(nextM.AddDate(0, 1, 0)), 100_000}})
-	s.expect(area, "K4 E03 3 cicilan → ditolak", 422, c)
-	s.expectContains(area, "K4 alasan", "maksimal 2", raw)
-
-	c, _, raw = create("E03", 300_000, nextM, nil)
-	s.expect(area, "K5 E03 potong mulai bulan depan → ditolak", 422, c)
-	s.expectContains(area, "K5 alasan", "bulan pengajuan", raw)
-
-	c, _, raw = create("E09", 300_000, reqM, nil)
-	s.expect(area, "K6 E09 karyawan kontrak → ditolak", 422, c)
-	s.expectContains(area, "K6 alasan", "PKWTT", raw)
-
-	c, b, raw = create("E02", 200_000, reqM, nil)
-	s.expect(area, "K7 E02 poin 80 → diterima", 201, c)
-	k7 := fmt.Sprint(b["id"])
-	_, _, raw = s.call("GET", "/kasbons/"+k7, nil)
-	s.expectContains(area, "K7 jalur evaluasi (poin 80)", `"approval_track":"evaluation"`, raw)
-
-	c, _, raw = create("E04", 200_000, reqM, nil)
-	s.expect(area, "K8 E04 poin 60 → ditolak", 422, c)
-	s.expectContains(area, "K8 alasan", "tidak disetujui", raw)
-
-	c, _, raw = s.call("POST", "/kasbons/"+k7+"/approve", map[string]any{"installments": []inst{
-		{ym(reqM), 50_000}, {ym(nextM), 50_000}, {ym(nextM.AddDate(0, 1, 0)), 100_000}}})
-	s.expect(area, "K9 penyetuju mengubah K7 jadi 3 cicilan → ditolak", 422, c)
-	c, _, raw = s.call("POST", "/kasbons/"+k7+"/approve", map[string]any{"installments": []inst{
-		{ym(reqM), 100_000}, {ym(nextM), 100_000}}})
-	s.expect(area, "K10 penyetuju menyetujui K7 dengan 2 cicilan", 200, c)
-
-	c, b, raw = s.call("GET", "/kasbons/eligibility?employee_id="+uid(s.emp["E04"]), nil)
-	s.expect(area, "K11 pratinjau kelayakan E04", "false / 60", fmt.Sprintf("%v / %v", b["eligible"], b["score"]))
-
-	c, _, raw = create("E03", 300_000, reqM, nil)
-	s.expect(area, "K12 E03 Rp300.000 dipotong bulan ini → diterima", 201, c)
-
-	// Window: close it around today. Enforced, it refuses; in 'warn' (the
-	// default since the window became guidance only) the same request passes.
-	closeWindow := func() {
-		if day > 1 {
-			setWindow(1, day-1)
-		} else {
-			setWindow(2, 31)
-		}
-	}
-	windowMode = policy.ModeEnforce
-	closeWindow()
-	c, _, raw = create("E05", 100_000, reqM, nil)
-	s.expect(area, "K13 E05 di luar periode pengajuan, aturan wajib → ditolak", 422, c)
-	s.expectContains(area, "K13 alasan", "pengajuan hanya dibuka", raw)
-	windowMode = policy.ModeWarn
-	closeWindow()
-	c, _, raw = create("E05", 100_000, reqM, nil)
-	s.expect(area, "K14 E05 di luar periode pengajuan, aturan peringatan → diterima", 201, c)
-	setWindow(10, 20)
-	_ = raw
 }
 
 // ── Report ──────────────────────────────────────────────────────────────────

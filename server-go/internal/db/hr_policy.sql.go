@@ -11,30 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countOpenKasbonsForEmployee = `-- name: CountOpenKasbonsForEmployee :one
-
-SELECT COUNT(*)::int AS cnt
-FROM kasbons
-WHERE employee_id = $1
-  AND id <> $2
-  AND status IN ('pending', 'approved', 'processed')
-`
-
-type CountOpenKasbonsForEmployeeParams struct {
-	EmployeeID pgtype.UUID `json:"employee_id"`
-	ExcludeID  pgtype.UUID `json:"exclude_id"`
-}
-
-// ── Kasbon eligibility ──────────────────────────────────────────────────────
-// Kasbon still running for an employee (not yet repaid, or awaiting a
-// decision). The one being edited is excluded via $2 (pass a zero UUID on create).
-func (q *Queries) CountOpenKasbonsForEmployee(ctx context.Context, arg *CountOpenKasbonsForEmployeeParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countOpenKasbonsForEmployee, arg.EmployeeID, arg.ExcludeID)
-	var cnt int32
-	err := row.Scan(&cnt)
-	return cnt, err
-}
-
 const countPresentOnWeekdayHolidays = `-- name: CountPresentOnWeekdayHolidays :one
 
 SELECT COUNT(*)::int AS cnt
@@ -133,22 +109,6 @@ func (q *Queries) GetHRPolicySettings(ctx context.Context) (*HrPolicySetting, er
 		&i.UpdatedBy,
 		&i.UpdatedAt,
 	)
-	return &i, err
-}
-
-const getKasbonPolicyCheck = `-- name: GetKasbonPolicyCheck :one
-SELECT score_at_request, approval_track FROM kasbons WHERE id = $1
-`
-
-type GetKasbonPolicyCheckRow struct {
-	ScoreAtRequest pgtype.Int4 `json:"score_at_request"`
-	ApprovalTrack  pgtype.Text `json:"approval_track"`
-}
-
-func (q *Queries) GetKasbonPolicyCheck(ctx context.Context, id pgtype.UUID) (*GetKasbonPolicyCheckRow, error) {
-	row := q.db.QueryRow(ctx, getKasbonPolicyCheck, id)
-	var i GetKasbonPolicyCheckRow
-	err := row.Scan(&i.ScoreAtRequest, &i.ApprovalTrack)
 	return &i, err
 }
 
@@ -326,37 +286,6 @@ func (q *Queries) ListHalfDaysForRange(ctx context.Context, arg *ListHalfDaysFor
 	return items, nil
 }
 
-const listKasbonPolicyChecks = `-- name: ListKasbonPolicyChecks :many
-SELECT id, score_at_request, approval_track FROM kasbons
-WHERE approval_track IS NOT NULL
-`
-
-type ListKasbonPolicyChecksRow struct {
-	ID             pgtype.UUID `json:"id"`
-	ScoreAtRequest pgtype.Int4 `json:"score_at_request"`
-	ApprovalTrack  pgtype.Text `json:"approval_track"`
-}
-
-func (q *Queries) ListKasbonPolicyChecks(ctx context.Context) ([]*ListKasbonPolicyChecksRow, error) {
-	rows, err := q.db.Query(ctx, listKasbonPolicyChecks)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []*ListKasbonPolicyChecksRow
-	for rows.Next() {
-		var i ListKasbonPolicyChecksRow
-		if err := rows.Scan(&i.ID, &i.ScoreAtRequest, &i.ApprovalTrack); err != nil {
-			return nil, err
-		}
-		items = append(items, &i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listLeaveRequestDoctorNotes = `-- name: ListLeaveRequestDoctorNotes :many
 SELECT id, has_doctor_note FROM leave_requests WHERE id = ANY($1::uuid[])
 `
@@ -388,6 +317,7 @@ func (q *Queries) ListLeaveRequestDoctorNotes(ctx context.Context, dollar_1 []pg
 
 const listLeaveTypeDoctorNoteFlags = `-- name: ListLeaveTypeDoctorNoteFlags :many
 
+
 SELECT id, requires_doctor_note FROM leave_types
 `
 
@@ -396,6 +326,7 @@ type ListLeaveTypeDoctorNoteFlagsRow struct {
 	RequiresDoctorNote bool        `json:"requires_doctor_note"`
 }
 
+// ── Kasbon eligibility ──────────────────────────────────────────────────────
 // ── Leave: doctor's note ────────────────────────────────────────────────────
 func (q *Queries) ListLeaveTypeDoctorNoteFlags(ctx context.Context) ([]*ListLeaveTypeDoctorNoteFlagsRow, error) {
 	rows, err := q.db.Query(ctx, listLeaveTypeDoctorNoteFlags)
@@ -557,21 +488,6 @@ func (q *Queries) ListViolationDetailsForRange(ctx context.Context, arg *ListVio
 		return nil, err
 	}
 	return items, nil
-}
-
-const setKasbonPolicyCheck = `-- name: SetKasbonPolicyCheck :exec
-UPDATE kasbons SET score_at_request = $2, approval_track = $3 WHERE id = $1
-`
-
-type SetKasbonPolicyCheckParams struct {
-	ID             pgtype.UUID `json:"id"`
-	ScoreAtRequest pgtype.Int4 `json:"score_at_request"`
-	ApprovalTrack  pgtype.Text `json:"approval_track"`
-}
-
-func (q *Queries) SetKasbonPolicyCheck(ctx context.Context, arg *SetKasbonPolicyCheckParams) error {
-	_, err := q.db.Exec(ctx, setKasbonPolicyCheck, arg.ID, arg.ScoreAtRequest, arg.ApprovalTrack)
-	return err
 }
 
 const setLeaveRequestDoctorNote = `-- name: SetLeaveRequestDoctorNote :exec

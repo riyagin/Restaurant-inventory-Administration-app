@@ -285,6 +285,68 @@ func (q *Queries) ListKasbonInstallments(ctx context.Context, kasbonID pgtype.UU
 	return items, nil
 }
 
+const listKasbonOutstanding = `-- name: ListKasbonOutstanding :many
+SELECT e.id AS employee_id, e.full_name AS employee_name, e.employee_code,
+       COUNT(k.id)::int AS kasbon_count,
+       SUM(k.amount)::bigint AS disbursed,
+       SUM(k.amount - COALESCE(paid.amount, 0))::bigint AS outstanding,
+       MAX(k.resolution_month)::date AS last_due_month
+FROM kasbons k
+JOIN employees e ON e.id = k.employee_id
+LEFT JOIN (
+    SELECT kasbon_id, SUM(amount)::bigint AS amount
+    FROM kasbon_installments
+    WHERE status = 'deducted'
+    GROUP BY kasbon_id
+) paid ON paid.kasbon_id = k.id
+WHERE k.status = 'processed'
+  AND ($1::uuid IS NULL OR e.branch_id = $1)
+GROUP BY e.id, e.full_name, e.employee_code
+HAVING SUM(k.amount - COALESCE(paid.amount, 0)) > 0
+ORDER BY outstanding DESC, e.full_name
+`
+
+type ListKasbonOutstandingRow struct {
+	EmployeeID   pgtype.UUID `json:"employee_id"`
+	EmployeeName string      `json:"employee_name"`
+	EmployeeCode string      `json:"employee_code"`
+	KasbonCount  int32       `json:"kasbon_count"`
+	Disbursed    int64       `json:"disbursed"`
+	Outstanding  int64       `json:"outstanding"`
+	LastDueMonth pgtype.Date `json:"last_due_month"`
+}
+
+// What each employee still owes on kasbon that has been paid out: the
+// disbursed amount of every processed (not yet resolved) kasbon minus the
+// installments already deducted from payroll.
+func (q *Queries) ListKasbonOutstanding(ctx context.Context, branchID pgtype.UUID) ([]*ListKasbonOutstandingRow, error) {
+	rows, err := q.db.Query(ctx, listKasbonOutstanding, branchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListKasbonOutstandingRow
+	for rows.Next() {
+		var i ListKasbonOutstandingRow
+		if err := rows.Scan(
+			&i.EmployeeID,
+			&i.EmployeeName,
+			&i.EmployeeCode,
+			&i.KasbonCount,
+			&i.Disbursed,
+			&i.Outstanding,
+			&i.LastDueMonth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listKasbons = `-- name: ListKasbons :many
 SELECT k.id, k.kasbon_number, k.employee_id, k.amount, k.details, k.sending_method,
        k.fund_source_account_id, k.request_date, k.resolution_month, k.status,

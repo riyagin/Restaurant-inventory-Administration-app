@@ -73,17 +73,6 @@ type kasbonView struct {
 	*db.Kasbon
 	Installments []*db.KasbonInstallment      `json:"installments"`
 	LastResolved *db.GetLastResolvedKasbonRow `json:"last_resolved,omitempty"`
-	// Kebijakan Kasbon (migration 088): the score the request was judged on
-	// and its track — priority (≥ 90) or evaluation (70–89).
-	ScoreAtRequest pgtype.Int4 `json:"score_at_request"`
-	ApprovalTrack  pgtype.Text `json:"approval_track"`
-}
-
-// kasbonListRow adds the policy check to a listed kasbon.
-type kasbonListRow struct {
-	*db.ListKasbonsRow
-	ScoreAtRequest pgtype.Int4 `json:"score_at_request"`
-	ApprovalTrack  pgtype.Text `json:"approval_track"`
 }
 
 // List — GET /api/hr/kasbons?status=&employee_id=&q=
@@ -112,24 +101,33 @@ func (h *KasbonHandler) List(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "gagal mengambil data kasbon")
 		return
 	}
-	checks, err := h.queries.ListKasbonPolicyChecks(ctx)
+	if rows == nil {
+		rows = []*db.ListKasbonsRow{}
+	}
+	respondJSON(w, http.StatusOK, rows)
+}
+
+// Outstanding — GET /api/hr/kasbons/outstanding
+// What employees still owe the company on kasbon already paid out, per
+// employee, with the total.
+func (h *KasbonHandler) Outstanding(w http.ResponseWriter, r *http.Request) {
+	var branch pgtype.UUID
+	if b, ok := scopedBranch(r); ok {
+		branch = b
+	}
+	rows, err := h.queries.ListKasbonOutstanding(r.Context(), branch)
 	if err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data kasbon")
+		respondError(w, http.StatusInternalServerError, "gagal mengambil sisa kasbon")
 		return
 	}
-	byID := make(map[[16]byte]*db.ListKasbonPolicyChecksRow, len(checks))
-	for _, c := range checks {
-		byID[c.ID.Bytes] = c
+	if rows == nil {
+		rows = []*db.ListKasbonOutstandingRow{}
 	}
-	out := make([]kasbonListRow, 0, len(rows))
+	var total int64
 	for _, row := range rows {
-		v := kasbonListRow{ListKasbonsRow: row}
-		if c := byID[row.ID.Bytes]; c != nil {
-			v.ScoreAtRequest, v.ApprovalTrack = c.ScoreAtRequest, c.ApprovalTrack
-		}
-		out = append(out, v)
+		total += row.Outstanding
 	}
-	respondJSON(w, http.StatusOK, out)
+	respondJSON(w, http.StatusOK, map[string]any{"total": total, "employees": rows})
 }
 
 // Get — GET /api/hr/kasbons/:id (incl. installments + last resolved info)
@@ -167,8 +165,5 @@ func (h *KasbonHandler) Get(w http.ResponseWriter, r *http.Request) {
 	lastResolved, _ := service.LastResolvedKasbon(ctx, h.queries, k.EmployeeID)
 
 	view := kasbonView{Kasbon: k, Installments: installments, LastResolved: lastResolved}
-	if c, err := h.queries.GetKasbonPolicyCheck(ctx, pgID); err == nil && c != nil {
-		view.ScoreAtRequest, view.ApprovalTrack = c.ScoreAtRequest, c.ApprovalTrack
-	}
 	respondJSON(w, http.StatusOK, view)
 }

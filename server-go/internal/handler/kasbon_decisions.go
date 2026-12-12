@@ -16,8 +16,6 @@ import (
 
 	"inventory-app/server-go/internal/db"
 	"inventory-app/server-go/internal/middleware"
-	"inventory-app/server-go/internal/policy"
-	"inventory-app/server-go/internal/policy/catalog"
 	"inventory-app/server-go/internal/service"
 )
 
@@ -58,20 +56,6 @@ func (h *KasbonHandler) Approve(w http.ResponseWriter, r *http.Request) {
 		newInstallments, err = buildInstallments(k.Amount, k.RequestDate.Time, k.ResolutionMonth.Time, body.Installments)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		// Only the installments rule of Kebijakan Kasbon: the rest was judged
-		// when the request was filed.
-		d, err := catalog.KasbonRequest.Evaluate(ctx, h.queries, catalog.KasbonRequestFacts{
-			RequestDate:  k.RequestDate.Time,
-			Installments: kasbonInstallmentFacts(newInstallments),
-		}, policy.Only(catalog.KasbonInstallmentsRule))
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal memuat kebijakan kasbon")
-			return
-		}
-		if err := d.Err(); err != nil {
-			respondPolicyRefusal(w, err)
 			return
 		}
 	}

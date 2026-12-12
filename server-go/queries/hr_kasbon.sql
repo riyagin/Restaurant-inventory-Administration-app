@@ -72,6 +72,29 @@ WHERE (sqlc.arg(status)::text = '' OR k.status = sqlc.arg(status))
   AND (sqlc.arg(branch_id)::uuid IS NULL OR e.branch_id = sqlc.arg(branch_id))
 ORDER BY k.created_at DESC;
 
+-- name: ListKasbonOutstanding :many
+-- What each employee still owes on kasbon that has been paid out: the
+-- disbursed amount of every processed (not yet resolved) kasbon minus the
+-- installments already deducted from payroll.
+SELECT e.id AS employee_id, e.full_name AS employee_name, e.employee_code,
+       COUNT(k.id)::int AS kasbon_count,
+       SUM(k.amount)::bigint AS disbursed,
+       SUM(k.amount - COALESCE(paid.amount, 0))::bigint AS outstanding,
+       MAX(k.resolution_month)::date AS last_due_month
+FROM kasbons k
+JOIN employees e ON e.id = k.employee_id
+LEFT JOIN (
+    SELECT kasbon_id, SUM(amount)::bigint AS amount
+    FROM kasbon_installments
+    WHERE status = 'deducted'
+    GROUP BY kasbon_id
+) paid ON paid.kasbon_id = k.id
+WHERE k.status = 'processed'
+  AND (sqlc.narg(branch_id)::uuid IS NULL OR e.branch_id = sqlc.narg(branch_id))
+GROUP BY e.id, e.full_name, e.employee_code
+HAVING SUM(k.amount - COALESCE(paid.amount, 0)) > 0
+ORDER BY outstanding DESC, e.full_name;
+
 -- name: GetLastResolvedKasbon :one
 SELECT id, kasbon_number, amount, request_date, resolution_month, processed_at
 FROM kasbons

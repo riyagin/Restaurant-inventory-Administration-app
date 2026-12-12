@@ -85,16 +85,6 @@ func (h *KasbonHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Kebijakan Kasbon (policy kasbon.request): every rule as configured on
-	// Aturan Kebijakan. The track is frozen on the kasbon for the approver.
-	track, score, err := h.checkKasbonPolicy(r, emp, pgtype.UUID{}, requestDateRaw, body.Amount, installments)
-	if err != nil {
-		if !policyRefusal(w, err) {
-			respondError(w, http.StatusInternalServerError, "gagal memeriksa kebijakan kasbon")
-		}
-		return
-	}
-
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
@@ -137,15 +127,6 @@ func (h *KasbonHandler) Create(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusInternalServerError, "gagal menyimpan cicilan kasbon")
 			return
 		}
-	}
-
-	if err := qtx.SetKasbonPolicyCheck(ctx, &db.SetKasbonPolicyCheckParams{
-		ID:             k.ID,
-		ScoreAtRequest: pgtype.Int4{Int32: int32(score), Valid: true},
-		ApprovalTrack:  pgtype.Text{String: track, Valid: true},
-	}); err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal menyimpan kasbon")
-		return
 	}
 
 	_ = service.LogActivity(ctx, qtx, service.LogParams{
@@ -237,21 +218,6 @@ func (h *KasbonHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Re-judge an edited request against Kebijakan Kasbon, as of its original
-	// request date (so the window still holds).
-	emp, err := h.queries.GetEmployeeByID(ctx, existing.EmployeeID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data karyawan")
-		return
-	}
-	track, score, err := h.checkKasbonPolicy(r, emp, existing.ID, requestDate, body.Amount, installments)
-	if err != nil {
-		if !policyRefusal(w, err) {
-			respondError(w, http.StatusInternalServerError, "gagal memeriksa kebijakan kasbon")
-		}
-		return
-	}
-
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
@@ -259,15 +225,6 @@ func (h *KasbonHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	qtx := h.queries.WithTx(tx)
-
-	if err := qtx.SetKasbonPolicyCheck(ctx, &db.SetKasbonPolicyCheckParams{
-		ID:             existing.ID,
-		ScoreAtRequest: pgtype.Int4{Int32: int32(score), Valid: true},
-		ApprovalTrack:  pgtype.Text{String: track, Valid: true},
-	}); err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal memperbarui kasbon")
-		return
-	}
 
 	updated, err := qtx.UpdateKasbon(ctx, &db.UpdateKasbonParams{
 		Amount:              body.Amount,

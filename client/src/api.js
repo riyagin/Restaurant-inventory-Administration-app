@@ -714,7 +714,7 @@ export const payoutWelfareFund       = (id, data) => api.post(`/hr/welfare-fund/
 // ── HR: Kasbon (Cash Advance) ───────────────────────────────────────────────
 export const getKasbons      = (params) => api.get('/hr/kasbons', { params });
 export const getKasbon       = (id) => api.get(`/hr/kasbons/${id}`);
-export const getKasbonEligibility = (employeeId) => api.get('/hr/kasbons/eligibility', { params: { employee_id: employeeId } });
+export const getKasbonOutstanding = () => api.get('/hr/kasbons/outstanding');
 export const createKasbon    = (data) => api.post('/hr/kasbons', data);
 export const updateKasbon    = (id, data) => api.put(`/hr/kasbons/${id}`, data);
 export const approveKasbon   = (id, data) => api.post(`/hr/kasbons/${id}/approve`, data);

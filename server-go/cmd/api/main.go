@@ -802,7 +802,7 @@ func main() {
 
 		// HR Kasbon (cash advance) — list and detail viewable by all authenticated.
 		r.Get("/api/hr/kasbons", kasbonHandler.List)
-		r.Get("/api/hr/kasbons/eligibility", kasbonHandler.Eligibility)
+		r.Get("/api/hr/kasbons/outstanding", kasbonHandler.Outstanding)
 		r.Get("/api/hr/kasbons/{id}", kasbonHandler.Get)
 		// Mutations require HR access.
 		r.Group(func(r chi.Router) {

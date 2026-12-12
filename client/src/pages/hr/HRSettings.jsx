@@ -70,7 +70,6 @@ export default function HRSettings() {
   // Review of days far outside the shift (separate endpoint, same save button).
   const [review, setReview] = useState({ review_late_minutes: 120, review_early_minutes: 120, allow_backdated_permission: true });
   // Kebijakan HRD: payroll cut-off (separate endpoint, same save button).
-  // Kebijakan Kasbon lives on Aturan Kebijakan (/hr/policies).
   const [policy, setPolicy] = useState(null);
   const setP = (k, cast = Number) => (e) => setPolicy((v) => ({ ...v, [k]: cast === Boolean ? e.target.checked : e.target.value }));
 
@@ -317,10 +316,6 @@ export default function HRSettings() {
               : 'Bulan kalender (tanggal 1 s/d akhir bulan).'}>
             <input type="number" min={0} max={28} value={policy.payroll_cutoff_day} onChange={setP('payroll_cutoff_day')} style={{ maxWidth: 140 }} />
           </Field>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: '#667' }}>
-            Syarat kasbon (nominal, cicilan, poin, periode pengajuan) diatur di{' '}
-            <Link to="/hr/policies">Aturan Kebijakan</Link>.
-          </p>
         </div>
       )}
 

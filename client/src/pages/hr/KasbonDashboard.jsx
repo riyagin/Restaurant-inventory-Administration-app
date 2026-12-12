@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  getKasbons, getKasbon, approveKasbon, rejectKasbon, cancelKasbon, processKasbon,
+  getKasbons, getKasbon, getKasbonOutstanding, approveKasbon, rejectKasbon, cancelKasbon, processKasbon,
 } from '../../api';
 import KasbonFormModal from './KasbonFormModal';
 import { canApprove, isBranchOperator } from '../../roles';
@@ -24,23 +24,6 @@ const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-dig
 const fmtMonth = (d) => d ? new Date(d).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }) : '-';
 
 const isManager = () => canApprove();
-
-// Kebijakan Kasbon track frozen at request time: ≥ 90 priority, 70–89 evaluation.
-const pgVal = (v) => (v && typeof v === 'object' ? (v.Valid ? (v.String ?? v.Int32) : null) : v);
-function TrackChip({ kasbon }) {
-  const track = pgVal(kasbon.approval_track);
-  if (!track) return null;
-  const score = pgVal(kasbon.score_at_request);
-  const priority = track === 'priority';
-  return (
-    <span title={`Nilai poin saat pengajuan: ${score ?? '—'}`} style={{
-      marginLeft: 6, padding: '0.1rem 0.45rem', borderRadius: 4, fontSize: '0.72rem', fontWeight: 600,
-      background: priority ? '#e6f4ea' : '#fff4e5', color: priority ? '#1e7e34' : '#8a5300',
-    }}>
-      {priority ? 'Prioritas' : 'Evaluasi'}{score != null ? ` · ${score}` : ''}
-    </span>
-  );
-}
 
 function StatusChip({ status }) {
   const c = STATUS_COLORS[status] || STATUS_COLORS.cancelled;
@@ -161,7 +144,15 @@ export default function KasbonDashboard() {
   const [approval, setApproval] = useState(null);
   const [process, setProcess] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
+  // What employees still owe on kasbon already paid out — independent of the filters.
+  const [owed, setOwed] = useState(null);
   const manager = isManager();
+
+  const loadOwed = useCallback(() => {
+    getKasbonOutstanding()
+      .then(r => setOwed(r.data || { total: 0, employees: [] }))
+      .catch(() => setOwed({ total: 0, employees: [], failed: true }));
+  }, []);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -175,6 +166,8 @@ export default function KasbonDashboard() {
   }, [filters]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadOwed(); }, [loadOwed]);
+  const reload = () => { load(); loadOwed(); };
 
   const pending = all.filter(k => k.status === 'pending');
   const approvedUnprocessed = all.filter(k => k.status === 'approved');
@@ -225,10 +218,56 @@ export default function KasbonDashboard() {
         <KasbonTable rows={ongoing} loading={loading} emptyText="Tidak ada kasbon berjalan." />
       </section>
 
+      <OutstandingSection owed={owed} />
+
       {approval && <ApprovalModal kasbon={approval} onClose={() => setApproval(null)} onDone={() => { setApproval(null); load(); }} />}
-      {process && <ProcessModal kasbon={process} onClose={() => setProcess(null)} onDone={() => { setProcess(null); load(); }} />}
+      {process && <ProcessModal kasbon={process} onClose={() => setProcess(null)} onDone={() => { setProcess(null); reload(); }} />}
       {showCreate && <KasbonFormModal onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); load(); }} />}
     </div>
+  );
+}
+
+// Kasbon paid out and not yet repaid: disbursed amount minus installments
+// already deducted from payroll, per employee.
+function OutstandingSection({ owed }) {
+  const rows = owed?.employees || [];
+  return (
+    <section style={{ marginTop: '1.5rem' }}>
+      <h3 style={sectionH}>Sisa Kasbon Karyawan</h3>
+      <div className="card" style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+        <span style={{ fontSize: '0.85rem', color: '#667' }}>Total piutang kasbon (sudah dicairkan, belum dipotong gaji)</span>
+        <strong style={{ fontSize: '1.5rem', marginLeft: 'auto', fontVariantNumeric: 'tabular-nums' }}>
+          {owed == null ? '…' : fmtIDR(owed.total || 0)}
+        </strong>
+        {rows.length > 0 && <span style={{ fontSize: '0.85rem', color: '#667' }}>{rows.length} karyawan</span>}
+      </div>
+      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+        <table style={{ width: '100%' }}>
+          <thead>
+            <tr>
+              <th>Karyawan</th><th style={{ textAlign: 'right' }}>Kasbon</th>
+              <th style={{ textAlign: 'right' }}>Dicairkan</th><th style={{ textAlign: 'right' }}>Sudah Dipotong</th>
+              <th style={{ textAlign: 'right' }}>Sisa</th><th>Lunas Paling Lambat</th>
+            </tr>
+          </thead>
+          <tbody>
+            {owed == null && <tr><td colSpan={6} style={emptyTd}>Memuat…</td></tr>}
+            {owed?.failed && <tr><td colSpan={6} style={emptyTd}>Gagal memuat sisa kasbon.</td></tr>}
+            {owed && !owed.failed && rows.length === 0 && <tr><td colSpan={6} style={emptyTd}>Tidak ada kasbon yang belum lunas.</td></tr>}
+            {rows.map(r => (
+              <tr key={r.employee_id}>
+                <td><Link to={`/hr/employees/${r.employee_id}`}>{r.employee_name}</Link><div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></td>
+                <td style={{ textAlign: 'right' }}>{r.kasbon_count}</td>
+                <td style={{ textAlign: 'right' }}>{fmtIDR(r.disbursed)}</td>
+                <td style={{ textAlign: 'right' }}>{fmtIDR(r.disbursed - r.outstanding)}</td>
+                <td style={{ textAlign: 'right' }}><strong>{fmtIDR(r.outstanding)}</strong></td>
+                <td>{fmtMonth(r.last_due_month)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -261,7 +300,7 @@ function KasbonTable({ rows, loading, emptyText, renderActions, extraActions }) 
               <td>{k.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{k.employee_code}</div></td>
               <td style={{ textAlign: 'right' }}>{fmtIDR(k.amount)}</td>
               <td>{fmtMonth(k.resolution_month)}</td>
-              <td><StatusChip status={k.status} />{k.status === 'pending' && <TrackChip kasbon={k} />}</td>
+              <td><StatusChip status={k.status} /></td>
               {(renderActions || extraActions) && (
                 <td>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>

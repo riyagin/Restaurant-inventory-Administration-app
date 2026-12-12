@@ -57,25 +57,6 @@ SELECT public_holiday_rate FROM payroll_lines WHERE id = $1;
 
 -- ── Kasbon eligibility ──────────────────────────────────────────────────────
 
--- name: CountOpenKasbonsForEmployee :one
--- Kasbon still running for an employee (not yet repaid, or awaiting a
--- decision). The one being edited is excluded via $2 (pass a zero UUID on create).
-SELECT COUNT(*)::int AS cnt
-FROM kasbons
-WHERE employee_id = @employee_id
-  AND id <> @exclude_id
-  AND status IN ('pending', 'approved', 'processed');
-
--- name: SetKasbonPolicyCheck :exec
-UPDATE kasbons SET score_at_request = $2, approval_track = $3 WHERE id = $1;
-
--- name: GetKasbonPolicyCheck :one
-SELECT score_at_request, approval_track FROM kasbons WHERE id = $1;
-
--- name: ListKasbonPolicyChecks :many
-SELECT id, score_at_request, approval_track FROM kasbons
-WHERE approval_track IS NOT NULL;
-
 -- ── Leave: doctor's note ────────────────────────────────────────────────────
 
 -- name: ListLeaveTypeDoctorNoteFlags :many

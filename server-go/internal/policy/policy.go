@@ -10,7 +10,7 @@
 //
 // Before an action proceeds, the code asks the policy:
 //
-//	d, err := catalog.KasbonRequest.Evaluate(ctx, q, facts)
+//	d, err := catalog.SomePolicy.Evaluate(ctx, q, facts)
 //	if err != nil { … }          // could not load the policy state
 //	if err := d.Err(); err != nil { … }  // refused: *RefusalError, errors.Is(err, policy.ErrRefused)
 //
