@@ -67,7 +67,12 @@ function EmployeeCell({ r }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
       <PersonAvatar name={r.employee_name} facePhotoPath={r.face_photo_path} photoPath={r.photo_path} size={36} />
-      <span>{r.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></span>
+      <span>
+        {r.employee_name}
+        <div style={{ fontSize: '0.78rem', color: '#889' }}>
+          {r.employee_code}{r.current_score != null && <> · Poin <strong style={{ color: '#334' }}>{r.current_score}</strong></>}
+        </div>
+      </span>
     </span>
   );
 }
@@ -90,6 +95,7 @@ function RequestCard({ r, manager, onDecide, done }) {
         <div className="approval-card-facts">
           <div><span>Tanggal</span><strong>{r.periodLabel}</strong></div>
           <div><span>Jumlah</span><strong>{r.detail}</strong></div>
+          {r.current_score != null && <div><span>Poin bulan ini</span><strong>{r.current_score}</strong></div>}
         </div>
         <div className="approval-card-detail">{r.subtitle}<BackdatedBadge request={r} /></div>
         {showReason && <div className="approval-card-reason">Alasan: {r.reason}</div>}
@@ -553,7 +559,11 @@ function DecisionModal({ action, request, onClose, onDone }) {
     <div style={overlay} onClick={onClose}>
       <div className="card" style={modal} onClick={e => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>{titles[action]}</h3>
-        <EmployeeRefCard employee={request} size={88} extra={request.branch_name} />
+        <EmployeeRefCard employee={request} size={88}
+          extra={<>
+            {request.branch_name && <div>{request.branch_name}</div>}
+            {request.current_score != null && <div>Nilai poin evaluasi bulan ini: <strong>{request.current_score}</strong></div>}
+          </>} />
         <p style={{ fontSize: '0.9rem', color: '#445' }}>
           {TYPE_META[request.type].label} · {request.periodLabel} ({request.detail})<BackdatedBadge request={request} />
           {request.subtitle && <><br /><span style={{ color: '#667' }}>{request.subtitle}</span></>}
