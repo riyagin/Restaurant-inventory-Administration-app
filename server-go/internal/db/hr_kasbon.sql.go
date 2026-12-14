@@ -353,6 +353,8 @@ SELECT k.id, k.kasbon_number, k.employee_id, k.amount, k.details, k.sending_meth
        k.approved_by, k.approved_at, k.approval_note, k.processed_by, k.processed_at,
        k.evidence_photo_path, k.created_by, k.created_at,
        e.full_name AS employee_name, e.employee_code,
+       e.photo_path AS employee_photo_path,
+       COALESCE((SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1), '')::text AS employee_face_photo_path,
        a.name AS fund_source_name
 FROM kasbons k
 JOIN employees e ON e.id = k.employee_id
@@ -374,27 +376,29 @@ type ListKasbonsParams struct {
 }
 
 type ListKasbonsRow struct {
-	ID                  pgtype.UUID        `json:"id"`
-	KasbonNumber        string             `json:"kasbon_number"`
-	EmployeeID          pgtype.UUID        `json:"employee_id"`
-	Amount              int64              `json:"amount"`
-	Details             string             `json:"details"`
-	SendingMethod       string             `json:"sending_method"`
-	FundSourceAccountID pgtype.UUID        `json:"fund_source_account_id"`
-	RequestDate         pgtype.Date        `json:"request_date"`
-	ResolutionMonth     pgtype.Date        `json:"resolution_month"`
-	Status              string             `json:"status"`
-	ApprovedBy          pgtype.UUID        `json:"approved_by"`
-	ApprovedAt          pgtype.Timestamptz `json:"approved_at"`
-	ApprovalNote        pgtype.Text        `json:"approval_note"`
-	ProcessedBy         pgtype.UUID        `json:"processed_by"`
-	ProcessedAt         pgtype.Timestamptz `json:"processed_at"`
-	EvidencePhotoPath   pgtype.Text        `json:"evidence_photo_path"`
-	CreatedBy           pgtype.UUID        `json:"created_by"`
-	CreatedAt           pgtype.Timestamptz `json:"created_at"`
-	EmployeeName        string             `json:"employee_name"`
-	EmployeeCode        string             `json:"employee_code"`
-	FundSourceName      string             `json:"fund_source_name"`
+	ID                    pgtype.UUID        `json:"id"`
+	KasbonNumber          string             `json:"kasbon_number"`
+	EmployeeID            pgtype.UUID        `json:"employee_id"`
+	Amount                int64              `json:"amount"`
+	Details               string             `json:"details"`
+	SendingMethod         string             `json:"sending_method"`
+	FundSourceAccountID   pgtype.UUID        `json:"fund_source_account_id"`
+	RequestDate           pgtype.Date        `json:"request_date"`
+	ResolutionMonth       pgtype.Date        `json:"resolution_month"`
+	Status                string             `json:"status"`
+	ApprovedBy            pgtype.UUID        `json:"approved_by"`
+	ApprovedAt            pgtype.Timestamptz `json:"approved_at"`
+	ApprovalNote          pgtype.Text        `json:"approval_note"`
+	ProcessedBy           pgtype.UUID        `json:"processed_by"`
+	ProcessedAt           pgtype.Timestamptz `json:"processed_at"`
+	EvidencePhotoPath     pgtype.Text        `json:"evidence_photo_path"`
+	CreatedBy             pgtype.UUID        `json:"created_by"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+	EmployeeName          string             `json:"employee_name"`
+	EmployeeCode          string             `json:"employee_code"`
+	EmployeePhotoPath     pgtype.Text        `json:"employee_photo_path"`
+	EmployeeFacePhotoPath string             `json:"employee_face_photo_path"`
+	FundSourceName        string             `json:"fund_source_name"`
 }
 
 func (q *Queries) ListKasbons(ctx context.Context, arg *ListKasbonsParams) ([]*ListKasbonsRow, error) {
@@ -432,6 +436,8 @@ func (q *Queries) ListKasbons(ctx context.Context, arg *ListKasbonsParams) ([]*L
 			&i.CreatedAt,
 			&i.EmployeeName,
 			&i.EmployeeCode,
+			&i.EmployeePhotoPath,
+			&i.EmployeeFacePhotoPath,
 			&i.FundSourceName,
 		); err != nil {
 			return nil, err

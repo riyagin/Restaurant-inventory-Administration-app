@@ -87,6 +87,8 @@ type requestRow struct {
 	EmployeeID          string   `json:"employee_id"`
 	EmployeeName        string   `json:"employee_name"`
 	EmployeeCode        string   `json:"employee_code"`
+	PhotoPath           *string  `json:"photo_path"`
+	FacePhotoPath       *string  `json:"face_photo_path"`
 	BranchID            *string  `json:"branch_id"`
 	BranchName          *string  `json:"branch_name"`
 	Date                string   `json:"date"`
@@ -224,6 +226,8 @@ LEFT JOIN branches b ON b.id = e.branch_id`
 	listArgs = append(listArgs, limit, (page-1)*limit)
 	sql := fmt.Sprintf(`
 SELECT r.type, r.id::text, r.employee_id::text, e.full_name, e.employee_code,
+       e.photo_path,
+       (SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1),
        e.branch_id::text, b.name, r.date, r.end_date, r.status, r.is_backdated, r.reason,
        to_char(r.created_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'),
        r.leave_type_name, r.is_paid, r.day_count, r.hours, r.permit_type,
@@ -246,7 +250,7 @@ LIMIT $%d OFFSET $%d`, from, where, dir, dir, len(args)+1, len(args)+2)
 		var x requestRow
 		var d, ed pgtype.Date
 		if err := rows.Scan(&x.Type, &x.ID, &x.EmployeeID, &x.EmployeeName, &x.EmployeeCode,
-			&x.BranchID, &x.BranchName, &d, &ed, &x.Status, &x.IsBackdated, &x.Reason, &x.CreatedAt,
+			&x.PhotoPath, &x.FacePhotoPath, &x.BranchID, &x.BranchName, &d, &ed, &x.Status, &x.IsBackdated, &x.Reason, &x.CreatedAt,
 			&x.LeaveTypeName, &x.IsPaid, &x.DayCount, &x.Hours, &x.PermitType,
 			&x.ShiftName, &x.ShiftCode, &x.PrevShiftName, &x.PrevShiftCode,
 			&x.DivisionName, &x.RequestedByUsername); err != nil {

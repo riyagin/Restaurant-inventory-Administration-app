@@ -12,6 +12,9 @@ import { BackdatedBadge } from './LeaveRuleWidgets';
 import Pagination from '../../components/Pagination';
 import SearchBox from '../../components/SearchBox';
 import { normRequest, rowKey, fmtDate, useDebounced, PAGE_SIZE } from './requestRows';
+import PersonAvatar from '../../components/PersonAvatar';
+import EmployeePhoto from '../../components/EmployeePhoto';
+import EmployeeRefCard from '../../components/EmployeeRefCard';
 
 const TYPE_META = {
   leave:    { label: 'Libur',   bg: '#e3f2fd', color: '#1565c0' },
@@ -52,6 +55,59 @@ function StatusPill({ status }) {
   );
 }
 
+// Table or cards. Cards are the default on a phone; the choice is remembered.
+const VIEW_KEY = 'approvals.view';
+const initialView = () => {
+  const saved = localStorage.getItem(VIEW_KEY);
+  if (saved === 'table' || saved === 'cards') return saved;
+  return window.matchMedia?.('(max-width: 640px)').matches ? 'cards' : 'table';
+};
+
+function EmployeeCell({ r }) {
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+      <PersonAvatar name={r.employee_name} facePhotoPath={r.face_photo_path} photoPath={r.photo_path} size={36} />
+      <span>{r.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></span>
+    </span>
+  );
+}
+
+// One request as a card: photo on top, the facts, and the two decisions at the
+// bottom. On a phone a card fills most of the screen (see .approval-card in App.css).
+function RequestCard({ r, manager, onDecide, done }) {
+  const showReason = r.reason && (r.type === 'leave' || r.type === 'shift');
+  return (
+    <article className={`approval-card${done ? ' approval-card-done' : ''}${done?.fresh ? ' approval-card-fresh' : ''}`}
+      style={done ? { '--flash': OUTCOME[done.status].flash } : undefined}>
+      <div className="approval-card-photo">
+        <EmployeePhoto name={r.employee_name} facePhotoPath={r.face_photo_path} photoPath={r.photo_path}
+          width="100%" height="100%" radius={0} />
+        <span className="approval-card-type"><TypeBadge type={r.type} /></span>
+      </div>
+      <div className="approval-card-body">
+        <div className="approval-card-name">{r.employee_name}</div>
+        <div className="approval-card-sub">{[r.employee_code, r.branch_name].filter(Boolean).join(' · ')}</div>
+        <div className="approval-card-facts">
+          <div><span>Tanggal</span><strong>{r.periodLabel}</strong></div>
+          <div><span>Jumlah</span><strong>{r.detail}</strong></div>
+        </div>
+        <div className="approval-card-detail">{r.subtitle}<BackdatedBadge request={r} /></div>
+        {showReason && <div className="approval-card-reason">Alasan: {r.reason}</div>}
+        {r.expired && <div className="approval-card-warn">Tanggal sudah lewat — hanya dapat ditolak</div>}
+      </div>
+      <div className="approval-card-actions">
+        {done ? <StatusPill status={done.status} />
+          : manager ? (
+            <>
+              <button className="btn btn-danger" onClick={() => onDecide('reject', r)}>Tolak</button>
+              <button className="btn btn-primary" onClick={() => onDecide('approve', r)} disabled={r.expired}>Setujui</button>
+            </>
+          ) : <span className="approval-card-wait">Menunggu keputusan manajer</span>}
+      </div>
+    </article>
+  );
+}
+
 export default function Approvals() {
   const manager = isManager();
   const [rows, setRows] = useState([]);
@@ -69,6 +125,8 @@ export default function Approvals() {
   if (q !== prevQ) { setPrevQ(q); setPage(1); }
   const [decision, setDecision] = useState(null); // { action, request }
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [view, setViewRaw] = useState(initialView);
+  const setView = (v) => { setViewRaw(v); localStorage.setItem(VIEW_KEY, v); };
   // Requests decided on this page since it was opened: key → { row, status, at }.
   // They drop out of the pending fetch, so they are merged back in, greyed.
   const [decided, setDecided] = useState({});
@@ -163,13 +221,37 @@ export default function Approvals() {
           <option value="">Semua cabang</option>
           {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select>
+        <div className="view-toggle" role="group" aria-label="Tampilan" style={{ marginLeft: 'auto' }}>
+          <button type="button" className={view === 'table' ? 'active' : ''} aria-pressed={view === 'table'} onClick={() => setView('table')}>Tabel</button>
+          <button type="button" className={view === 'cards' ? 'active' : ''} aria-pressed={view === 'cards'} onClick={() => setView('cards')}>Kartu</button>
+        </div>
         {manager && total > 0 && (
-          <button className="btn btn-primary" style={{ marginLeft: 'auto' }} onClick={() => setBulkOpen(true)}>
+          <button className="btn btn-primary" onClick={() => setBulkOpen(true)}>
             Setujui Semua…
           </button>
         )}
       </div>
 
+      {view === 'cards' && (
+        <>
+          {loading && <div className="card" style={emptyCell}>Memuat…</div>}
+          {!loading && rows.length === 0 && doneRows.length === 0 && <div className="card" style={emptyCell}>Tidak ada pengajuan menunggu.</div>}
+          {!loading && rows.length === 0 && doneRows.length > 0 && <div className="card" style={{ ...emptyCell, marginBottom: '1rem' }}>Semua pengajuan sudah diputuskan.</div>}
+          {!loading && (
+            <div className="approval-cards">
+              {rows.map(r => (
+                <RequestCard key={r.key} r={r} manager={manager} onDecide={(action, request) => setDecision({ action, request })} />
+              ))}
+              {doneRows.map(d => <RequestCard key={d.row.key} r={d.row} done={d} />)}
+            </div>
+          )}
+          <div className="card" style={{ padding: 0, marginTop: '1rem' }}>
+            <Pagination page={page} totalPages={totalPages} total={total} limit={PAGE_SIZE} onChange={setPage} />
+          </div>
+        </>
+      )}
+
+      {view === 'table' && (
       <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
         <table style={{ width: '100%' }}>
           <thead>
@@ -185,7 +267,7 @@ export default function Approvals() {
             {!loading && rows.map(r => (
               <tr key={r.key}>
                 <td><TypeBadge type={r.type} /></td>
-                <td>{r.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></td>
+                <td><EmployeeCell r={r} /></td>
                 <td style={{ fontSize: '0.88rem', color: '#445' }}>
                   {r.subtitle}<BackdatedBadge request={r} />
                   {r.type === 'shift' && r.reason && <div style={{ fontSize: '0.78rem', color: '#889' }}>Alasan: {r.reason}</div>}
@@ -209,7 +291,7 @@ export default function Approvals() {
                   className={`approval-row-done${fresh ? ' approval-row-fresh' : ''}`}
                   style={{ '--flash': OUTCOME[status].flash }}>
                   <td><TypeBadge type={r.type} /></td>
-                  <td>{r.employee_name}<div style={{ fontSize: '0.78rem' }}>{r.employee_code}</div></td>
+                  <td><EmployeeCell r={r} /></td>
                   <td style={{ fontSize: '0.88rem' }}><span>{r.subtitle}</span></td>
                   <td style={{ whiteSpace: 'nowrap', fontSize: '0.88rem' }}><span>{r.periodLabel}</span></td>
                   <td style={{ textAlign: 'center' }}><span>{r.detail}</span></td>
@@ -221,6 +303,7 @@ export default function Approvals() {
         </table>
         <Pagination page={page} totalPages={totalPages} total={total} limit={PAGE_SIZE} onChange={setPage} />
       </div>
+      )}
 
       {decision && (
         <DecisionModal {...decision} onClose={() => setDecision(null)}
@@ -384,12 +467,37 @@ function BulkApproveModal({ filters, search, branchName, onClose, onApproved }) 
                   {failed.map(it => (
                     <tr key={it.type + it.id}>
                       <td style={{ whiteSpace: 'nowrap' }}><TypeBadge type={it.type} /></td>
-                      <td>{it.employee_name}<div style={{ color: '#889' }}>{it.detail} · {fmtDate(it.date)}</div></td>
+                      <td>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <PersonAvatar name={it.employee_name} facePhotoPath={it.face_photo_path} photoPath={it.photo_path} size={32} />
+                          <span>{it.employee_name}<div style={{ color: '#889' }}>{it.detail} · {fmtDate(it.date)}</div></span>
+                        </span>
+                      </td>
                       <td style={{ color: '#c5221f' }}>{it.error}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+          </details>
+        )}
+
+        {phase === 'preview' && toApprove.length > 0 && (
+          <details style={{ marginTop: '0.5rem' }} open={toApprove.length <= 10}>
+            <summary style={{ cursor: 'pointer', fontSize: '0.85rem', color: '#166534' }}>
+              {toApprove.length} pengajuan akan disetujui
+            </summary>
+            <div style={{ maxHeight: 260, overflowY: 'auto', marginTop: '0.35rem' }}>
+              {toApprove.map(it => (
+                <div key={it.type + it.id} style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.35rem 0', borderBottom: '1px solid #eef0f3', fontSize: '0.82rem' }}>
+                  <PersonAvatar name={it.employee_name} facePhotoPath={it.face_photo_path} photoPath={it.photo_path} size={40} />
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <strong>{it.employee_name}</strong> <span style={{ color: '#889' }}>{it.employee_code}</span>
+                    <div style={{ color: '#667' }}>{it.detail} · {fmtDate(it.date)}</div>
+                  </span>
+                  <TypeBadge type={it.type} />
+                </div>
+              ))}
             </div>
           </details>
         )}
@@ -445,9 +553,10 @@ function DecisionModal({ action, request, onClose, onDone }) {
     <div style={overlay} onClick={onClose}>
       <div className="card" style={modal} onClick={e => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>{titles[action]}</h3>
+        <EmployeeRefCard employee={request} size={88} extra={request.branch_name} />
         <p style={{ fontSize: '0.9rem', color: '#445' }}>
-          {TYPE_META[request.type].label} — {request.employee_name}<br />
-          {request.periodLabel} ({request.detail})<BackdatedBadge request={request} />
+          {TYPE_META[request.type].label} · {request.periodLabel} ({request.detail})<BackdatedBadge request={request} />
+          {request.subtitle && <><br /><span style={{ color: '#667' }}>{request.subtitle}</span></>}
         </p>
         {action === 'approve' && request.is_backdated && (
           <div style={{ ...errBox, background: '#fff4e5', color: '#9a3412' }}>

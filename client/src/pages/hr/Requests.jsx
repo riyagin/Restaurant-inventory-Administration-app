@@ -8,6 +8,7 @@ import {
 import Pagination from '../../components/Pagination';
 import SearchBox from '../../components/SearchBox';
 import EmployeePicker from '../../components/EmployeePicker';
+import PersonAvatar from '../../components/PersonAvatar';
 import { normRequest, useDebounced, PAGE_SIZE } from './requestRows';
 import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom } from './leaveRules';
 import { isBranchOperator } from '../../roles';
@@ -161,7 +162,12 @@ export default function Requests() {
             {!loading && rows.map(r => (
               <tr key={r.key}>
                 <td><TypeBadge type={r.type} /></td>
-                <td>{r.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></td>
+                <td>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <PersonAvatar name={r.employee_name} facePhotoPath={r.face_photo_path} photoPath={r.photo_path} size={36} />
+                    <span>{r.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{r.employee_code}</div></span>
+                  </span>
+                </td>
                 <td style={{ fontSize: '0.88rem', color: '#445' }}>{r.subtitle}<BackdatedBadge request={r} /></td>
                 <td style={{ whiteSpace: 'nowrap', fontSize: '0.88rem' }}>{r.periodLabel}</td>
                 <td style={{ textAlign: 'center' }}>{r.detail}</td>
@@ -223,7 +229,7 @@ function LeaveCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} showPhoto />
 
         <label style={lbl}>Jenis Libur</label>
         <select value={form.leave_type_id} onChange={e => setForm({ ...form, leave_type_id: e.target.value })} style={inp}>
@@ -289,7 +295,7 @@ function OvertimeCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} showPhoto />
 
         <label style={lbl}>Tanggal Lembur</label>
         <input type="date" value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} style={inp} />
@@ -337,7 +343,7 @@ function PermissionCreateModal({ onClose, onSaved }) {
         {error && <div style={errBox}>{error}</div>}
 
         <label style={lbl}>Karyawan</label>
-        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} />
+        <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))} showPhoto />
 
         <label style={lbl}>Jenis Izin</label>
         <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })} style={inp}>

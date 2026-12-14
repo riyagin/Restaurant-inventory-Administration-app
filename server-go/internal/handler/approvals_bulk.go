@@ -58,6 +58,9 @@ type bulkApprovalItem struct {
 	ID           string `json:"id"`
 	EmployeeName string `json:"employee_name"`
 	EmployeeCode string `json:"employee_code"`
+	// Photo for the reviewer: latest device face photo, else the HR photo.
+	PhotoPath     *string `json:"photo_path"`
+	FacePhotoPath *string `json:"face_photo_path"`
 	Date         string `json:"date"`
 	EndDate      string `json:"end_date"`
 	Detail       string `json:"detail"`
@@ -102,24 +105,25 @@ func (h *BulkApprovalHandler) listPending(ctx context.Context, q db.DBTX, kinds 
 		idFilter = ids
 	}
 	rows, err := q.Query(ctx, `
-		SELECT kind, id, full_name, code, to_char(d, 'YYYY-MM-DD'), to_char(d2, 'YYYY-MM-DD'), detail, is_backdated
+		SELECT q.kind, q.id, q.full_name, q.code, e.photo_path, (SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1),
+		       to_char(q.d, 'YYYY-MM-DD'), to_char(q.d2, 'YYYY-MM-DD'), q.detail, q.is_backdated
 		FROM (
 			SELECT 'leave' AS kind, lr.id::text AS id, e.full_name, COALESCE(e.employee_code, '') AS code,
 			       lr.start_date AS d, lr.end_date AS d2,
-			       lt.name || ' · ' || lr.day_count || ' hari' AS detail, lr.is_backdated, lr.created_at AS created, e.branch_id
+			       lt.name || ' · ' || lr.day_count || ' hari' AS detail, lr.is_backdated, lr.created_at AS created, e.branch_id, e.id AS emp_id
 			FROM leave_requests lr
 			JOIN employees e ON e.id = lr.employee_id
 			JOIN leave_types lt ON lt.id = lr.leave_type_id
 			WHERE lr.status = 'pending'
 			UNION ALL
 			SELECT 'overtime', o.id::text, e.full_name, COALESCE(e.employee_code, ''), o.date, o.date,
-			       'Lembur ' || to_char(o.hours, 'FM999990.0') || ' jam', false, o.created_at, e.branch_id
+			       'Lembur ' || to_char(o.hours, 'FM999990.0') || ' jam', false, o.created_at, e.branch_id, e.id
 			FROM overtime_requests o
 			JOIN employees e ON e.id = o.employee_id
 			WHERE o.status = 'pending'
 			UNION ALL
 			SELECT 'shift', c.id::text, e.full_name, COALESCE(e.employee_code, ''), c.date, c.date,
-			       'Shift → ' || COALESCE(sd.code, 'tanpa shift'), false, c.requested_at, e.branch_id
+			       'Shift → ' || COALESCE(sd.code, 'tanpa shift'), false, c.requested_at, e.branch_id, e.id
 			FROM shift_change_requests c
 			JOIN employees e ON e.id = c.employee_id
 			LEFT JOIN shift_definitions sd ON sd.id = c.shift_id
@@ -129,15 +133,16 @@ func (h *BulkApprovalHandler) listPending(ctx context.Context, q db.DBTX, kinds 
 			       CASE p.type WHEN 'late_arrival' THEN 'Izin Masuk Siang'
 			                   WHEN 'early_departure' THEN 'Izin Pulang Awal'
 			                   ELSE 'Dinas Luar' END,
-			       p.is_backdated, p.created_at, e.branch_id
+			       p.is_backdated, p.created_at, e.branch_id, e.id
 			FROM attendance_permissions p
 			JOIN employees e ON e.id = p.employee_id
 			WHERE p.status = 'pending'
 		) q
-		WHERE kind = ANY($1::text[])
-		  AND ($2::uuid IS NULL OR branch_id = $2)
-		  AND ($3::text[] IS NULL OR id = ANY($3::text[]))
-		ORDER BY d, created, kind, id
+		JOIN employees e ON e.id = q.emp_id
+		WHERE q.kind = ANY($1::text[])
+		  AND ($2::uuid IS NULL OR q.branch_id = $2)
+		  AND ($3::text[] IS NULL OR q.id = ANY($3::text[]))
+		ORDER BY q.d, q.created, q.kind, q.id
 		LIMIT $4`, kinds, branchID, idFilter, bulkApprovalMaxPreview)
 	if err != nil {
 		return nil, err
@@ -146,7 +151,7 @@ func (h *BulkApprovalHandler) listPending(ctx context.Context, q db.DBTX, kinds 
 	var out []bulkApprovalItem
 	for rows.Next() {
 		var it bulkApprovalItem
-		if err := rows.Scan(&it.Type, &it.ID, &it.EmployeeName, &it.EmployeeCode, &it.Date, &it.EndDate, &it.Detail, &it.IsBackdated); err != nil {
+		if err := rows.Scan(&it.Type, &it.ID, &it.EmployeeName, &it.EmployeeCode, &it.PhotoPath, &it.FacePhotoPath, &it.Date, &it.EndDate, &it.Detail, &it.IsBackdated); err != nil {
 			return nil, err
 		}
 		out = append(out, it)

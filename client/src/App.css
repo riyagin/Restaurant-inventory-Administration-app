@@ -1154,6 +1154,48 @@ tr.approval-row-fresh td { animation: approval-flash 2.4s ease-out; }
   tr.approval-row-fresh td { animation: none; }
 }
 
+/* Persetujuan as cards: photo on top, facts, then Tolak / Setujui at the
+   bottom. On a phone one card fills most of the screen and the buttons stay
+   pinned to the bottom of the viewport while the card is in view. No swiping. */
+.view-toggle { display: inline-flex; border: 1px solid #d4d9e2; border-radius: 8px; overflow: hidden; }
+.view-toggle button { border: 0; background: var(--surface); color: var(--ink-3); padding: 0.45rem 0.9rem; font-size: 0.85rem; cursor: pointer; }
+.view-toggle button + button { border-left: 1px solid #d4d9e2; }
+.view-toggle button.active { background: #2563eb; color: #fff; font-weight: 600; }
+
+.approval-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 1rem; }
+.approval-card {
+  background: var(--surface); border-radius: 14px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.1); display: flex; flex-direction: column;
+}
+.approval-card-photo { position: relative; aspect-ratio: 4 / 3; background: #eef1f6; overflow: hidden; border-radius: 14px 14px 0 0; }
+.approval-card-type { position: absolute; top: 10px; left: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.15); border-radius: 4px; }
+.approval-card-body { padding: 0.85rem 1rem 0.5rem; flex: 1; display: flex; flex-direction: column; gap: 0.35rem; }
+.approval-card-name { font-size: 1.15rem; font-weight: 700; color: var(--ink); line-height: 1.25; }
+.approval-card-sub { font-size: 0.82rem; color: var(--ink-3); }
+.approval-card-facts { display: grid; grid-template-columns: 1fr auto; gap: 0.75rem; margin: 0.35rem 0; padding: 0.55rem 0.7rem; background: #f5f7fb; border-radius: 8px; }
+.approval-card-facts span { display: block; font-size: 0.72rem; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.03em; }
+.approval-card-facts strong { font-size: 0.92rem; color: var(--ink); }
+.approval-card-detail { font-size: 0.9rem; color: #445; }
+.approval-card-reason { font-size: 0.85rem; color: #556; font-style: italic; }
+.approval-card-warn { font-size: 0.8rem; color: #b91c1c; }
+.approval-card-actions { display: flex; gap: 0.6rem; padding: 0.75rem 1rem 1rem; align-items: center; justify-content: center; background: var(--surface); border-radius: 0 0 14px 14px; }
+.approval-card-actions .btn { flex: 1; justify-content: center; padding: 0.75rem 0.5rem; font-size: 1rem; font-weight: 600; }
+.approval-card-wait { font-size: 0.85rem; color: var(--ink-3); }
+.approval-card-done { opacity: 0.6; }
+.approval-card-fresh { animation: approval-card-flash 2.4s ease-out; }
+@keyframes approval-card-flash { 0%, 35% { box-shadow: 0 0 0 3px var(--flash, #bbf7d0); opacity: 1; } 100% { opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { .approval-card-fresh { animation: none; } }
+
+@media (max-width: 640px) {
+  .approval-cards { grid-template-columns: 1fr; gap: 1.25rem; }
+  .approval-card { min-height: calc(100svh - 120px); }
+  .approval-card-photo { aspect-ratio: auto; flex: 1 1 auto; min-height: 45svh; }
+  .approval-card-body { flex: 0 0 auto; }
+  .approval-card-name { font-size: 1.4rem; }
+  .approval-card-actions { position: sticky; bottom: 0; padding-bottom: calc(1rem + env(safe-area-inset-bottom)); box-shadow: 0 -1px 0 #eef0f3; }
+  .approval-card-actions .btn { padding: 0.95rem 0.5rem; font-size: 1.05rem; }
+}
+
 /* ── Data Historis (superuser backfill grid) ─────────────────────────────── */
 .bf-notice { background: #fbeaea; border: 1px solid #e6b8b8; color: #7a1f1f; border-radius: 8px; padding: 0.75rem 1rem; font-size: 0.86rem; margin-bottom: 1rem; line-height: 1.5; }
 .bf-toolbar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: flex-end; margin-bottom: 0.75rem; }

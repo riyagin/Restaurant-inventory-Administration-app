@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { getEmployees } from '../api';
 import PersonAvatar from './PersonAvatar';
+import EmployeeRefCard from './EmployeeRefCard';
 
 const MAX_RESULTS = 10;
 const DEBOUNCE_MS = 250;
@@ -23,6 +24,8 @@ const subLine = (e) => [e.employee_code, e.position_name, e.branch_name].filter(
  *   params     extra list filters, e.g. { branch_id }. Defaults to active
  *              employees; pass { status: 'all' } to include everyone.
  *   placeholder / disabled / allowClear / required / id
+ *   showPhoto  show the chosen employee's photo under the field, large enough
+ *              to check it is the right person (request forms)
  */
 export default function EmployeePicker({
   value = '',
@@ -33,6 +36,7 @@ export default function EmployeePicker({
   allowClear = true,
   required = false,
   id,
+  showPhoto = false,
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -209,6 +213,7 @@ export default function EmployeePicker({
         </div>,
         document.body,
       )}
+      {showPhoto && selected && <EmployeeRefCard employee={selected} extra={[selected.position_name, selected.branch_name].filter(Boolean).join(' · ')} />}
     </div>
   );
 }

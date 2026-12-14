@@ -147,7 +147,7 @@ export default function KasbonFormModal({ onClose, onSaved, presetEmployeeId }) 
         <div className="form-group">
           <label>Karyawan</label>
           <EmployeePicker value={form.employee_id} onChange={id => setForm(f => ({ ...f, employee_id: id }))}
-            disabled={!!presetEmployeeId} allowClear={!presetEmployeeId} />
+            disabled={!!presetEmployeeId} allowClear={!presetEmployeeId} showPhoto />
         </div>
 
         <div className="form-group">

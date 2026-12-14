@@ -91,7 +91,7 @@ func ResolvePayrollPeriodBounds(ctx context.Context, q *db.Queries, month time.T
 	return start, end, nil
 }
 
-// ── Kasbon score gate input ──────────────────────────────────────────────────
+// ── Current performance score (shown on kasbon review) ───────────────────────
 
 // CurrentMonthScore is the employee's running score for the month containing
 // date: 100 when nothing has been evaluated yet (everyone starts the month at

@@ -82,6 +82,9 @@ export default function KasbonDetail() {
               <Field label="Metode Pengiriman" value={k.sending_method} />
               <Field label="Tanggal Pengajuan" value={fmtDateOnly(k.request_date)} />
               <Field label="Bulan Penyelesaian" value={fmtMonth(k.resolution_month)} />
+              {k.status === 'pending' && k.current_score != null && (
+                <Field label="Nilai Poin Bulan Ini" value={`${k.current_score} poin`} />
+              )}
             </div>
             <Field label="Keterangan" value={k.details} />
             {k.approval_note && <Field label="Catatan Persetujuan" value={k.approval_note} />}

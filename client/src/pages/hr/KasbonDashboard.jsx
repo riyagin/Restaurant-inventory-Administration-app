@@ -4,6 +4,8 @@ import {
   getKasbons, getKasbon, getKasbonOutstanding, approveKasbon, rejectKasbon, cancelKasbon, processKasbon,
 } from '../../api';
 import KasbonFormModal from './KasbonFormModal';
+import PersonAvatar from '../../components/PersonAvatar';
+import EmployeeRefCard from '../../components/EmployeeRefCard';
 import { canApprove, isBranchOperator } from '../../roles';
 import { fmtIDR } from '../../format';
 
@@ -60,18 +62,21 @@ function ApprovalModal({ kasbon, onClose, onDone }) {
     <div style={overlay} onClick={onClose}>
       <div className="card" style={modal} onClick={e => e.stopPropagation()}>
         <h3 style={{ marginTop: 0 }}>Persetujuan Kasbon</h3>
+        <EmployeeRefCard employee={kasbon} size={88} />
         <div style={{ fontSize: '0.9rem', color: '#334', lineHeight: 1.7 }}>
-          <div><strong>{kasbon.employee_name}</strong> ({kasbon.employee_code})</div>
           <div>Nomor: {kasbon.kasbon_number}</div>
           <div>Jumlah: <strong>{fmtIDR(kasbon.amount)}</strong></div>
           <div>Keterangan: {kasbon.details}</div>
           <div>Sumber dana: {kasbon.fund_source_name}</div>
           <div>Bulan penyelesaian: {fmtMonth(kasbon.resolution_month)}</div>
         </div>
-        <div style={{ background: '#f5f7fb', borderRadius: '6px', padding: '0.6rem 0.8rem', margin: '0.75rem 0', fontSize: '0.85rem' }}>
-          {detail == null ? 'Memuat info…' : lr
-            ? <>Kasbon terakhir lunas: <strong>{fmtDate(lr.processed_at || lr.request_date)}</strong> ({fmtIDR(lr.amount)})</>
-            : 'Belum pernah kasbon.'}
+        <div style={{ background: '#f5f7fb', borderRadius: '6px', padding: '0.6rem 0.8rem', margin: '0.75rem 0', fontSize: '0.85rem', lineHeight: 1.7 }}>
+          {detail == null ? 'Memuat info…' : <>
+            {detail.current_score != null && <div>Nilai poin evaluasi bulan ini: <strong>{detail.current_score}</strong></div>}
+            <div>{lr
+              ? <>Kasbon terakhir lunas: <strong>{fmtDate(lr.processed_at || lr.request_date)}</strong> ({fmtIDR(lr.amount)})</>
+              : 'Belum pernah kasbon.'}</div>
+          </>}
         </div>
         {error && <div style={errBox}>{error}</div>}
         <label style={lbl}>Catatan (opsional)</label>
@@ -297,7 +302,12 @@ function KasbonTable({ rows, loading, emptyText, renderActions, extraActions }) 
           {!loading && rows.map(k => (
             <tr key={k.id}>
               <td><Link to={`/hr/kasbon/${k.id}`}>{k.kasbon_number}</Link></td>
-              <td>{k.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{k.employee_code}</div></td>
+              <td>
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <PersonAvatar name={k.employee_name} facePhotoPath={k.employee_face_photo_path} photoPath={k.employee_photo_path} size={32} />
+                  <span>{k.employee_name}<div style={{ fontSize: '0.78rem', color: '#889' }}>{k.employee_code}</div></span>
+                </span>
+              </td>
               <td style={{ textAlign: 'right' }}>{fmtIDR(k.amount)}</td>
               <td>{fmtMonth(k.resolution_month)}</td>
               <td><StatusChip status={k.status} /></td>

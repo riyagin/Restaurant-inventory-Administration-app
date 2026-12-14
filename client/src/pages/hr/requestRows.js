@@ -14,6 +14,8 @@ export function normRequest(r) {
   const base = {
     key: rowKey(r.type, r.id), id: r.id, type: r.type,
     employee_name: r.employee_name, employee_code: r.employee_code,
+    photo_path: r.photo_path, face_photo_path: r.face_photo_path,
+    branch_name: r.branch_name ?? null,
     branch_id: r.branch_id ?? null,
     sortDate: r.date,
     periodLabel: fmtDate(r.date),

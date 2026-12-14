@@ -60,6 +60,8 @@ SELECT k.id, k.kasbon_number, k.employee_id, k.amount, k.details, k.sending_meth
        k.approved_by, k.approved_at, k.approval_note, k.processed_by, k.processed_at,
        k.evidence_photo_path, k.created_by, k.created_at,
        e.full_name AS employee_name, e.employee_code,
+       e.photo_path AS employee_photo_path,
+       COALESCE((SELECT fp.photo_path FROM employee_face_photos fp WHERE fp.employee_id = e.id ORDER BY fp.captured_at DESC, fp.created_at DESC LIMIT 1), '')::text AS employee_face_photo_path,
        a.name AS fund_source_name
 FROM kasbons k
 JOIN employees e ON e.id = k.employee_id

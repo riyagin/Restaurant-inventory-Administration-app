@@ -73,6 +73,9 @@ type kasbonView struct {
 	*db.Kasbon
 	Installments []*db.KasbonInstallment      `json:"installments"`
 	LastResolved *db.GetLastResolvedKasbonRow `json:"last_resolved,omitempty"`
+	// The employee's running performance score for the current month, shown
+	// to the approver for reference only (it no longer gates anything).
+	CurrentScore *int `json:"current_score,omitempty"`
 }
 
 // List — GET /api/hr/kasbons?status=&employee_id=&q=
@@ -165,5 +168,8 @@ func (h *KasbonHandler) Get(w http.ResponseWriter, r *http.Request) {
 	lastResolved, _ := service.LastResolvedKasbon(ctx, h.queries, k.EmployeeID)
 
 	view := kasbonView{Kasbon: k, Installments: installments, LastResolved: lastResolved}
+	if score, err := service.CurrentMonthScore(ctx, h.queries, k.EmployeeID, service.TodayWIB()); err == nil {
+		view.CurrentScore = &score
+	}
 	respondJSON(w, http.StatusOK, view)
 }
