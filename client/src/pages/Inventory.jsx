@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { getInventory, getInventoryCount, getWarehouses, deleteInventoryRecord, getLotHistory } from '../api';
+import RowActions from '../components/RowActions';
 
 const PAGE_SIZES = [25, 50, 100, 200];
 
@@ -344,17 +345,13 @@ export default function Inventory() {
                     </td>
                     <td style={{color:'#888',fontSize:'0.85rem'}}>{fmt(rec.date)}</td>
                     <td onClick={e => e.stopPropagation()}>
-                      <div className="actions">
-                        {isEmptyItem ? (
-                          <Link to={`/items/stock/${rec.item_id}`} className="btn btn-secondary btn-sm">Lihat Barang</Link>
-                        ) : (
-                          <>
-                            <Link to={`/inventory/history/${rec.item_id}`} className="btn btn-secondary btn-sm">Riwayat Barang</Link>
-                            <Link to={`/inventory/edit/${rec.id}`} className="btn btn-secondary btn-sm">Edit</Link>
-                            <button onClick={(e) => handleDelete(e, rec.id)} className="btn btn-danger btn-sm">Hapus</button>
-                          </>
-                        )}
-                      </div>
+                      <RowActions label={`Aksi untuk ${rec.item_name}`} items={isEmptyItem ? [
+                        { label: 'Lihat Barang', to: `/items/stock/${rec.item_id}` },
+                      ] : [
+                        { label: 'Riwayat Barang', to: `/inventory/history/${rec.item_id}` },
+                        { label: 'Edit', to: `/inventory/edit/${rec.id}` },
+                        { label: 'Hapus', danger: true, onClick: (e) => handleDelete(e, rec.id) },
+                      ]} />
                     </td>
                   </tr>
                   {!isEmptyItem && expandedId === rec.id && (

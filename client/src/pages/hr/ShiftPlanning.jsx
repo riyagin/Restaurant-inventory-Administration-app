@@ -5,6 +5,7 @@ import {
   getShifts, createShift, updateShift, deleteShift,
   saveShiftAssignments, updateEmployeeShiftProfile,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 import { shiftTimeLabel, shiftHoursLabel, dayDivisionId, NO_DIVISION } from './shiftRules';
 
 const overlay = {
@@ -490,8 +491,10 @@ export function ShiftSettingsModal({ branch, onClose }) {
                       </div>
                     </td>
                     <td style={{ padding: '6px 4px', whiteSpace: 'nowrap', textAlign: 'right' }}>
-                      <button style={{ ...btn, padding: '3px 10px', fontSize: 12 }} onClick={() => edit(s)}>Ubah</button>{' '}
-                      <button style={{ ...btn, padding: '3px 10px', fontSize: 12, color: '#b91c1c' }} onClick={() => remove(s)}>Hapus</button>
+                      <RowActions label={`Aksi untuk shift ${s.name}`} items={[
+                        { label: 'Ubah', onClick: () => edit(s) },
+                        { label: 'Hapus', danger: true, onClick: () => remove(s) },
+                      ]} />
                     </td>
                   </tr>
                 ))}

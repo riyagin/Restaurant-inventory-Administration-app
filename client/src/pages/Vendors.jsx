@@ -4,6 +4,7 @@ import {
   getVendors, createVendor, updateVendor, deleteVendor,
   createVendorBankAccount, updateVendorBankAccount, deleteVendorBankAccount,
 } from '../api';
+import RowActions from '../components/RowActions';
 
 // A vendor is paid by transfer, and one vendor routinely has more than one
 // destination — a company account and the owner's personal one, a new number
@@ -183,14 +184,12 @@ export default function Vendors() {
                             <button onClick={() => setEditId(null)} className="btn btn-secondary btn-sm">Batal</button>
                           </>
                         ) : (
-                          <>
-                            <button onClick={() => toggleBanks(v.id)} className="btn btn-secondary btn-sm">
-                              {isOpen ? 'Tutup' : 'Rekening'}
-                            </button>
-                            <Link to={`/vendors/${v.id}/history`} className="btn btn-secondary btn-sm">Riwayat</Link>
-                            <button onClick={() => startEdit(v)} className="btn btn-secondary btn-sm">Edit</button>
-                            <button onClick={() => handleDelete(v.id)} className="btn btn-danger btn-sm">Hapus</button>
-                          </>
+                          <RowActions label={`Aksi untuk ${v.name}`} items={[
+                            { label: isOpen ? 'Tutup Rekening' : 'Rekening', onClick: () => toggleBanks(v.id) },
+                            { label: 'Riwayat', to: `/vendors/${v.id}/history` },
+                            { label: 'Edit', onClick: () => startEdit(v) },
+                            { label: 'Hapus', danger: true, onClick: () => handleDelete(v.id) },
+                          ]} />
                         )}
                       </div>
                     </td>
@@ -226,10 +225,10 @@ export default function Vendors() {
                                   <td>{b.bank_branch || '—'}</td>
                                   <td style={{color:'#777',fontSize:'0.85rem'}}>{b.note || '—'}</td>
                                   <td>
-                                    <div className="actions">
-                                      <button onClick={() => startBankEdit(b)} className="btn btn-secondary btn-sm">Edit</button>
-                                      <button onClick={() => removeBank(v.id, b.id)} className="btn btn-danger btn-sm">Hapus</button>
-                                    </div>
+                                    <RowActions label={`Aksi untuk rekening ${b.bank_name} ${b.account_number}`} items={[
+                                      { label: 'Edit', onClick: () => startBankEdit(b) },
+                                      { label: 'Hapus', danger: true, onClick: () => removeBank(v.id, b.id) },
+                                    ]} />
                                   </td>
                                 </tr>
                               ))}

@@ -62,14 +62,12 @@ const STATUS = {
 // When the next lease year falls due, as a badge. A lease already followed by
 // a later payment is settled and says so instead of counting down.
 function DueBadge({ lease }) {
-  if (lease.renewed) {
-    return <span style={{ ...badge, color: '#1f9d68', background: '#e6f6ee' }}>sudah diperpanjang</span>;
-  }
+  if (lease.renewed) return null; // settled — nothing to flag
   const days = daysBetween(parseDay(today()), parseDay(lease.next_due_date));
   if (days < 0) return <span style={{ ...badge, color: '#c0392b', background: '#fdecea' }}>lewat {-days} hari</span>;
   if (days === 0) return <span style={{ ...badge, color: '#c0392b', background: '#fdecea' }}>jatuh tempo hari ini</span>;
   if (days <= 60) return <span style={{ ...badge, color: '#8a6a1f', background: '#fff4dc' }}>{days} hari lagi</span>;
-  return <span style={{ ...badge, color: '#6b7380', background: '#f1f3f7' }}>{days} hari lagi</span>;
+  return null; // more than 60 days out — normal
 }
 
 export default function AnnualRentPanel({ branches, categories, accounts, kind }) {

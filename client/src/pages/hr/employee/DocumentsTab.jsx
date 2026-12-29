@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { getEmployeeDocuments, uploadEmployeeDocument, downloadEmployeeDocument, deleteEmployeeDocument } from '../../../api';
 import { DOC_TYPE_LABELS, fmtDate } from './shared';
+import RowActions from '../../../components/RowActions';
 
 export function DokumenTab({ employeeId, editable }) {
   const [docs, setDocs] = useState([]);
@@ -100,8 +101,10 @@ export function DokumenTab({ employeeId, editable }) {
                   <td style={{ padding: 8 }}>{DOC_TYPE_LABELS[d.doc_type] || d.doc_type}</td>
                   <td style={{ padding: 8 }}>{fmtDate(d.created_at)}{d.uploaded_by ? ` · ${d.uploaded_by}` : ''}</td>
                   <td style={{ padding: 8, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <button className="btn btn-secondary btn-sm" onClick={() => download(d)}>Unduh</button>
-                    {editable && <button className="btn btn-danger btn-sm" style={{ marginLeft: 6 }} onClick={() => remove(d)}>Hapus</button>}
+                    <RowActions label={`Aksi untuk ${d.title}`} items={[
+                      { label: 'Unduh', onClick: () => download(d) },
+                      editable && { label: 'Hapus', danger: true, onClick: () => remove(d) },
+                    ]} />
                   </td>
                 </tr>
               ))}

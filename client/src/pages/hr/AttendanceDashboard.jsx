@@ -46,7 +46,9 @@ const SOURCE_META = {
   manual:      { label: 'Manual',     icon: '✎',  bg: '#eeeeee', color: '#555'    },
 };
 
+// Present is the normal day and is left untagged; only the exceptions show.
 export function StatusChip({ status }) {
+  if (status === 'present') return null;
   const s = STATUS_META[status] || { label: status || '-', bg: '#eee', color: '#555' };
   return (
     <span style={{ background: s.bg, color: s.color, padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem' }}>
@@ -57,6 +59,8 @@ export function StatusChip({ status }) {
 
 export function SourceBadge({ source }) {
   if (!source) return <span style={{ color: '#ccc' }}>—</span>;
+  // Face is how the kiosks punch; only fingerprint / manual entries are tagged.
+  if (source === 'face') return null;
   const s = SOURCE_META[source] || SOURCE_META.manual;
   return (
     <span title={s.label} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', background: s.bg, color: s.color, padding: '0.1rem 0.4rem', borderRadius: '4px', fontSize: '0.72rem', fontWeight: 600 }}>

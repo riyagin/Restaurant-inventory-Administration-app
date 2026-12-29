@@ -12,6 +12,7 @@ const statusBadge = (status) => {
     error:   { icon: '✕', label: 'Error',      bg: '#fdecea', color: '#c62828' },
   };
   const s = map[status] || map.ok;
+  if (s === map.ok) return null;
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', background: s.bg, color: s.color, padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem' }}>
       <span>{s.icon}</span> {s.label}

@@ -3,6 +3,7 @@ import {
   getDispatchTemplates, createDispatchTemplate, updateDispatchTemplate, deleteDispatchTemplate,
   getDivisions,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 import { PanelToolbar, FormCard, EmptyRow, Muted } from './shared';
 
 // Dispatch templates: source warehouse, destination, and the goods usually sent.
@@ -250,10 +251,10 @@ export default function DispatchPanel({ master, onCount }) {
                     {tpl.items?.length ? tpl.items.map(it => it.item_name || '—').join(', ') : <Muted>—</Muted>}
                   </td>
                   <td>
-                    <div className="actions">
-                      <button onClick={() => { setCreating(false); setEditing(tpl); }} className="btn btn-secondary btn-sm">Edit</button>
-                      <button onClick={() => handleDelete(tpl.id, tpl.name)} className="btn btn-danger btn-sm">Hapus</button>
-                    </div>
+                    <RowActions label={`Aksi untuk ${tpl.name}`} items={[
+                      { label: 'Edit', onClick: () => { setCreating(false); setEditing(tpl); } },
+                      { label: 'Hapus', danger: true, onClick: () => handleDelete(tpl.id, tpl.name) },
+                    ]} />
                   </td>
                 </tr>
               ))}

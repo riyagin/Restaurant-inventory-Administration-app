@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getUsers, createUser, updateUser, deleteUser, getBranches } from '../api';
+import RowActions from '../components/RowActions';
 
 const currentUser = () => { try { return JSON.parse(localStorage.getItem('user') || '{}'); } catch { return {}; } };
 
@@ -148,11 +149,12 @@ export default function Users() {
                 </td>
                 <td style={{ color: '#888', fontSize: '0.85rem' }}>{fmt(u.created_at)}</td>
                 <td>
-                  <div className="actions">
-                    <button onClick={() => openEdit(u)} className="btn btn-secondary btn-sm">Edit</button>
-                    <button onClick={() => openPw(u)} className="btn btn-secondary btn-sm">Ganti Password</button>
-                    <button onClick={() => handleDelete(u.id)} className="btn btn-danger btn-sm" disabled={u.id === me.id}>Hapus</button>
-                  </div>
+                  <RowActions label={`Aksi untuk ${u.username}`} items={[
+                    { label: 'Edit', onClick: () => openEdit(u) },
+                    { label: 'Ganti Password', onClick: () => openPw(u) },
+                    { label: 'Hapus', danger: true, onClick: () => handleDelete(u.id),
+                      disabled: u.id === me.id, title: u.id === me.id ? 'Tidak bisa menghapus akun sendiri' : undefined },
+                  ]} />
                 </td>
               </tr>
             ))}

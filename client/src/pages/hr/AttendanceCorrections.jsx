@@ -10,6 +10,7 @@ import { todayWIB, wibHHMM, wibRFC3339 } from '../../time';
 import { StatusChip, SourceBadge, fmtTime } from './AttendanceDashboard';
 import { ManualViolationModal } from './PerformanceDashboard';
 import { isBranchOperator } from '../../roles';
+import RowActions from '../../components/RowActions';
 
 // ── date helpers ──────────────────────────────────────────────────────────────
 
@@ -465,32 +466,18 @@ export default function AttendanceCorrections() {
                   )}
                 </td>
                 <td style={{ ...tdStyle, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                  <div style={{ display: 'inline-flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
-                    {(r.served_shift_id || r.is_half_day || r.is_no_punch) ? (
-                      <button className="btn btn-secondary btn-sm" disabled={busyId === r.id} onClick={() => handleClear(r)}>
-                        {busyId === r.id ? '…' : 'Batalkan'}
-                      </button>
-                    ) : r.status === 'absent' ? (
-                      <button className="btn btn-primary btn-sm" onClick={() => setNoPunchRec(r)}>
-                        Tandai Hadir (Lupa Absen)
-                      </button>
-                    ) : r.status === 'present' ? (
-                      <button className="btn btn-primary btn-sm" onClick={() => setDialogRec(r)}>
-                        Tandai Setengah Hari
-                      </button>
-                    ) : null}
-                    {!r.served_shift_id && (r.status === 'present' || r.status === 'absent') && (
-                      <button className="btn btn-secondary btn-sm" onClick={() => setServedRec(r)}
-                        title="Karyawan menjalani shift lain dari jadwal (sudah dikomunikasikan) — kehadiran sesuai, tanpa sanksi">
-                        Ganti Shift
-                      </button>
-                    )}
-                    {!operator && (
-                      <button className="btn btn-secondary btn-sm" onClick={() => setPenaltyRec(r)}>
-                        + Pelanggaran
-                      </button>
-                    )}
-                  </div>
+                  <RowActions label={`Aksi untuk ${r.full_name || 'catatan ini'}`} disabled={busyId === r.id} items={[
+                    (r.served_shift_id || r.is_half_day || r.is_no_punch)
+                      ? { label: 'Batalkan Koreksi', onClick: () => handleClear(r) }
+                      : r.status === 'absent' ? { label: 'Tandai Hadir (Lupa Absen)', onClick: () => setNoPunchRec(r) }
+                      : r.status === 'present' ? { label: 'Tandai Setengah Hari', onClick: () => setDialogRec(r) }
+                      : null,
+                    !r.served_shift_id && (r.status === 'present' || r.status === 'absent') && {
+                      label: 'Ganti Shift', onClick: () => setServedRec(r),
+                      title: 'Karyawan menjalani shift lain dari jadwal (sudah dikomunikasikan) — kehadiran sesuai, tanpa sanksi',
+                    },
+                    !operator && { label: '+ Pelanggaran', onClick: () => setPenaltyRec(r) },
+                  ]} />
                 </td>
               </tr>
             ))}

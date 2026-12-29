@@ -6,6 +6,7 @@ import {
 } from '../../api';
 import { fmtTime, monthWIB } from '../../time';
 import { canApprove } from '../../roles';
+import RowActions from '../../components/RowActions';
 
 // Penyesuaian Evaluasi — review a month's re-evaluation before applying it.
 //
@@ -132,10 +133,10 @@ function ReviewDays({ data, onChanged }) {
                   </td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     {manager ? (
-                      <span style={{ display: 'inline-flex', gap: '0.35rem' }}>
-                        <button className="btn btn-primary btn-sm" disabled={busy === d.record_id} onClick={() => grant(d)}>Izin susulan</button>
-                        <button className="btn btn-secondary btn-sm" disabled={busy === d.record_id} onClick={() => keep(d)}>Tetap {d.kind === 'early' ? 'pulang awal' : 'terlambat'}</button>
-                      </span>
+                      <RowActions label={`Aksi untuk ${d.full_name || 'catatan ini'}`} disabled={busy === d.record_id} items={[
+                        { label: 'Izin susulan', onClick: () => grant(d) },
+                        { label: `Tetap ${d.kind === 'early' ? 'pulang awal' : 'terlambat'}`, onClick: () => keep(d) },
+                      ]} />
                     ) : (
                       <span style={{ fontSize: '0.78rem', color: '#888' }}>Menunggu manajer</span>
                     )}

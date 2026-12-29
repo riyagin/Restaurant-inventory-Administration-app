@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getWarehouses, createWarehouse, updateWarehouse, deleteWarehouse } from '../api';
+import RowActions from '../components/RowActions';
 
 export default function Warehouses() {
   const [warehouses, setWarehouses] = useState([]);
@@ -94,10 +95,10 @@ export default function Warehouses() {
                           <button onClick={() => setEditId(null)} className="btn btn-secondary btn-sm">Batal</button>
                         </>
                       ) : (
-                        <>
-                          <button onClick={() => startEdit(w)} className="btn btn-secondary btn-sm">Edit</button>
-                          <button onClick={() => handleDelete(w.id)} className="btn btn-danger btn-sm">Hapus</button>
-                        </>
+                        <RowActions label={`Aksi untuk ${w.name}`} items={[
+                          { label: 'Edit', onClick: () => startEdit(w) },
+                          { label: 'Hapus', danger: true, onClick: () => handleDelete(w.id) },
+                        ]} />
                       )}
                     </div>
                   </td>

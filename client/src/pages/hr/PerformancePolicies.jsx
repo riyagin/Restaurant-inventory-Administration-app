@@ -5,6 +5,7 @@ import {
   updatePerformancePolicy, deletePerformancePolicy,
   exportPerformancePolicies, importPerformancePolicies,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 
 const RULE_LABELS = {
   late: 'Terlambat',
@@ -269,17 +270,16 @@ export default function PerformancePolicies() {
                 <td>−{p.points}</td>
                 <td>{p.max_occurrences_per_month ?? '∞'}</td>
                 <td>
-                  <button onClick={() => toggleActive(p)} className="badge"
-                    style={{ border: 'none', cursor: 'pointer', background: p.is_active ? '#e6f4ea' : '#fce8e6', color: p.is_active ? '#1e7e34' : '#c5221f' }}
-                    title="Klik untuk mengubah status">
-                    {p.is_active ? 'Aktif' : 'Nonaktif'}
-                  </button>
+                  {!p.is_active && (
+                    <span className="badge" style={{ background: '#fce8e6', color: '#c5221f' }}>Nonaktif</span>
+                  )}
                 </td>
                 <td>
-                  <div className="actions">
-                    <button onClick={() => openEdit(p)} className="btn btn-secondary btn-sm">Edit</button>
-                    <button onClick={() => handleDelete(p)} className="btn btn-danger btn-sm">Hapus</button>
-                  </div>
+                  <RowActions label={`Aksi untuk ${p.name}`} items={[
+                    { label: 'Edit', onClick: () => openEdit(p) },
+                    { label: p.is_active ? 'Nonaktifkan' : 'Aktifkan', onClick: () => toggleActive(p) },
+                    { label: 'Hapus', danger: true, onClick: () => handleDelete(p) },
+                  ]} />
                 </td>
               </tr>
             ))}

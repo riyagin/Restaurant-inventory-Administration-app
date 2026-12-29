@@ -4,6 +4,7 @@ import {
   getStaffKpis, createStaffKpi, updateStaffKpi, deleteStaffKpi, getStaffKpiScores,
   getTaskDefinitions, createTaskDefinition, updateTaskDefinition, deleteTaskDefinition,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 
 import { monthWIB } from '../../time';
 // KPI & daily duties.
@@ -195,13 +196,12 @@ export default function StaffKPI() {
                     <td>{t.scope === 'per_branch' ? 'Tiap cabang' : 'Global'}</td>
                     <td>{t.due_offset_days === 0 ? '—' : `H+${t.due_offset_days}`}</td>
                     <td>{t.grace_days === 0 ? 'Hari itu juga' : `${t.grace_days} hari`}</td>
-                    <td><span className="badge">{t.is_active ? 'Aktif' : 'Nonaktif'}</span></td>
+                    <td>{!t.is_active && <span className="badge low">Nonaktif</span>}</td>
                     <td>
-                      <div className="actions">
-                        <button className="btn btn-secondary btn-sm"
-                          onClick={() => setTaskForm({ ...t, starts_on: t.starts_on || 'always' })}>Edit</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => removeTask(t)}>Hapus</button>
-                      </div>
+                      <RowActions label={`Aksi untuk ${t.name}`} items={[
+                        { label: 'Edit', onClick: () => setTaskForm({ ...t, starts_on: t.starts_on || 'always' }) },
+                        { label: 'Hapus', danger: true, onClick: () => removeTask(t) },
+                      ]} />
                     </td>
                   </tr>
                 ))}
@@ -284,12 +284,12 @@ export default function StaffKPI() {
                     <td>{metricOf(k.metric)?.label || k.metric}</td>
                     <td>{k.target_value}{metricOf(k.metric)?.unit === '%' ? '%' : ''}</td>
                     <td>{k.weight}×</td>
-                    <td><span className="badge">{k.is_active ? 'Aktif' : 'Nonaktif'}</span></td>
+                    <td>{!k.is_active && <span className="badge low">Nonaktif</span>}</td>
                     <td>
-                      <div className="actions">
-                        <button className="btn btn-secondary btn-sm" onClick={() => setKpiForm({ ...k })}>Edit</button>
-                        <button className="btn btn-danger btn-sm" onClick={() => removeKpi(k)}>Hapus</button>
-                      </div>
+                      <RowActions label={`Aksi untuk ${k.name}`} items={[
+                        { label: 'Edit', onClick: () => setKpiForm({ ...k }) },
+                        { label: 'Hapus', danger: true, onClick: () => removeKpi(k) },
+                      ]} />
                     </td>
                   </tr>
                 ))}

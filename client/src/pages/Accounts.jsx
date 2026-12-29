@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { getAccounts, createAccount, updateAccount, deleteAccount, getBranches } from '../api';
 import CurrencyInput from '../components/CurrencyInput';
+import RowActions from '../components/RowActions';
 
 import { fmtInstantDate } from '../time';
 // The chart of accounts, readable one branch at a time.
@@ -271,12 +272,10 @@ export default function Accounts() {
                 <button onClick={() => setEditId(null)} className="btn btn-secondary btn-sm">Batal</button>
               </>
             ) : (
-              <>
-                <button onClick={() => startEdit(a)} className="btn btn-secondary btn-sm">Edit</button>
-                {!a.is_system && (
-                  <button onClick={() => handleDelete(a.id)} className="btn btn-danger btn-sm">Hapus</button>
-                )}
-              </>
+              <RowActions label={`Aksi untuk ${a.name}`} items={[
+                { label: 'Edit', onClick: () => startEdit(a) },
+                !a.is_system && { label: 'Hapus', danger: true, onClick: () => handleDelete(a.id) },
+              ]} />
             )}
           </div>
         </td>

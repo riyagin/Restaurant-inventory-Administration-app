@@ -253,11 +253,9 @@ export default function FaceDashboard() {
                         <td style={{ fontWeight: 500 }}>{d.name}</td>
                         <td>{d.branch_name || <span style={{ color: '#c5221f' }}>Belum diatur</span>}</td>
                         <td>
-                          <span className="badge" style={d.is_active
-                            ? { background: '#e6f4ea', color: '#1e7e34' }
-                            : { background: '#fce8e6', color: '#c5221f' }}>
-                            {d.is_active ? 'Aktif' : 'Nonaktif'}
-                          </span>
+                          {!d.is_active && (
+                            <span className="badge" style={{ background: '#fce8e6', color: '#c5221f' }}>Nonaktif</span>
+                          )}
                         </td>
                         <td
                           title={fmtDateTime(d.last_seen_at) || 'Belum pernah terhubung'}

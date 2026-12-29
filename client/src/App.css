@@ -327,6 +327,35 @@ tr:hover td { background: var(--surface-2); }
 .btn-sm { padding: 0.3rem 0.6rem; font-size: 0.8rem; }
 .actions { display: flex; gap: 0.4rem; }
 
+/* Row actions: one gear per table row (components/RowActions.jsx). The menu is
+   portalled to <body>, fixed-positioned, above modals (z 1000) like the
+   employee picker. */
+.row-actions-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0; border-radius: 6px; cursor: pointer;
+  background: transparent; color: var(--ink-3); border: 1px solid transparent;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.row-actions-btn:hover:not(:disabled), .row-actions-btn[aria-expanded='true'] {
+  background: var(--surface-2); color: var(--ink); border-color: var(--line);
+}
+.row-actions-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.row-actions-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.row-actions-menu {
+  position: fixed; z-index: 3000; min-width: 170px; max-width: 280px; padding: 0.3rem 0;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(18, 20, 29, 0.14);
+}
+.row-actions-item {
+  display: block; width: 100%; box-sizing: border-box; text-align: left;
+  padding: 0.5rem 0.9rem; border: none; background: none; cursor: pointer;
+  font: inherit; font-size: 0.875rem; color: var(--ink); text-decoration: none; white-space: nowrap;
+}
+.row-actions-item:hover, .row-actions-item:focus { background: var(--accent-soft); color: var(--accent); outline: none; }
+.row-actions-item.danger { color: var(--danger); }
+.row-actions-item.danger:hover, .row-actions-item.danger:focus { background: #fdecea; color: var(--danger); }
+.row-actions-item[aria-disabled='true'] { color: var(--ink-4); opacity: 0.6; cursor: not-allowed; background: none; }
+
 .form-card { max-width: 560px; }
 .form-card h2 { margin-bottom: 1.5rem; }
 .form-group { margin-bottom: 1.1rem; }

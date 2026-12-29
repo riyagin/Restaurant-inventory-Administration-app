@@ -4,6 +4,7 @@ import {
   deletePositionWageTemplate, applyPositionWageTemplate, getWageComponents,
 } from '../../api';
 import CurrencyInput from '../../components/CurrencyInput';
+import RowActions from '../../components/RowActions';
 import { todayWIB } from '../../time';
 import { fmtIDR } from '../../format';
 
@@ -93,17 +94,15 @@ export default function PositionWageTemplates() {
                 <td style={{ textAlign: 'center' }}>{r.active_employees}</td>
                 <td>{r.has_template ? fmtDate(r.updated_at) : '—'}</td>
                 <td>
-                  <div className="actions" style={{ justifyContent: 'flex-end' }}>
-                    <button onClick={() => setEditing(r)} className="btn btn-secondary btn-sm">{r.has_template ? 'Edit' : 'Buat Template'}</button>
-                    {r.has_template && (
-                      <>
-                        <button onClick={() => setApplying(r)} className="btn btn-primary btn-sm" disabled={r.active_employees === 0}
-                          title={r.active_employees === 0 ? 'Tidak ada karyawan aktif di jabatan ini' : 'Buat versi struktur gaji baru dari template'}>
-                          Terapkan
-                        </button>
-                        <button onClick={() => remove(r)} className="btn btn-danger btn-sm">Hapus</button>
-                      </>
-                    )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <RowActions label={`Aksi untuk ${r.position_name}`} items={[
+                      { label: r.has_template ? 'Edit' : 'Buat Template', onClick: () => setEditing(r) },
+                      r.has_template && {
+                        label: 'Terapkan', onClick: () => setApplying(r), disabled: r.active_employees === 0,
+                        title: r.active_employees === 0 ? 'Tidak ada karyawan aktif di jabatan ini' : 'Buat versi struktur gaji baru dari template',
+                      },
+                      r.has_template && { label: 'Hapus', danger: true, onClick: () => remove(r) },
+                    ]} />
                   </div>
                 </td>
               </tr>

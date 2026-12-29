@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   getInvoiceTemplates, createInvoiceTemplate, updateInvoiceTemplate, deleteInvoiceTemplate,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 import { PanelToolbar, FormCard, EmptyRow, Muted } from './shared';
 
 // Invoice templates: the shortcut buttons offered when a new invoice is started.
@@ -283,10 +284,10 @@ export default function InvoicePanel({ master, onCount }) {
                       : <Muted>—</Muted>}
                   </td>
                   <td>
-                    <div className="actions">
-                      <button onClick={() => { setCreating(false); setEditing(tpl); }} className="btn btn-secondary btn-sm">Edit</button>
-                      <button onClick={() => handleDelete(tpl.id, tpl.name)} className="btn btn-danger btn-sm">Hapus</button>
-                    </div>
+                    <RowActions label={`Aksi untuk ${tpl.name}`} items={[
+                      { label: 'Edit', onClick: () => { setCreating(false); setEditing(tpl); } },
+                      { label: 'Hapus', danger: true, onClick: () => handleDelete(tpl.id, tpl.name) },
+                    ]} />
                   </td>
                 </tr>
               ))}

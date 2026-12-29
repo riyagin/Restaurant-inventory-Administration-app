@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getItems } from '../api';
 import { getRecipes, createRecipe, updateRecipe, deleteRecipe } from '../api';
+import RowActions from '../components/RowActions';
 
 const emptyForm = {
   name: '',
@@ -158,10 +159,10 @@ export default function Recipes() {
                         <td style={{ textAlign: 'right' }}>{Number(r.batch_size).toLocaleString('id-ID')} {unitName}</td>
                         <td style={{ textAlign: 'right', color: '#888' }}>{r.ingredients.length} bahan</td>
                         <td>
-                          <div style={{ display: 'flex', gap: '0.4rem' }}>
-                            <button onClick={(e) => { e.stopPropagation(); startEdit(r); }} className="btn btn-secondary btn-sm">Edit</button>
-                            <button onClick={(e) => { e.stopPropagation(); handleDelete(r.id, r.name); }} className="btn btn-danger btn-sm">Hapus</button>
-                          </div>
+                          <RowActions label={`Aksi untuk ${r.name}`} items={[
+                            { label: 'Edit', onClick: () => startEdit(r) },
+                            { label: 'Hapus', danger: true, onClick: () => handleDelete(r.id, r.name) },
+                          ]} />
                         </td>
                       </tr>
                       {expanded === r.id && (

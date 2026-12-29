@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { getInvoices, deleteInvoice, payInvoice, getAccounts, getBranches, getDivisions, getVendors } from '../api';
 import { isAdminRole } from '../roles';
+import RowActions from '../components/RowActions';
 
 import { todayWIB } from '../time';
 const idr = (v) =>
@@ -386,16 +387,12 @@ export default function Invoices() {
                   )}
                 </td>
                 <td style={{whiteSpace:'nowrap'}}>
-                  <div className="actions">
-                    <Link to={`/invoices/view/${inv.id}`} className="btn btn-secondary btn-sm">Lihat</Link>
-                    {inv.payment_status !== 'paid' && inv.payment_status !== 'dispatched' && (
-                      <button onClick={() => openPay(inv)} className="btn btn-primary btn-sm">Bayar</button>
-                    )}
-                    {inv.payment_status !== 'dispatched' && inv.payment_status !== 'cancelled' && (
-                      <Link to={`/invoices/edit/${inv.id}`} className="btn btn-secondary btn-sm">Edit</Link>
-                    )}
-                    {isAdmin && <button onClick={() => handleDelete(inv.id)} className="btn btn-danger btn-sm">Hapus</button>}
-                  </div>
+                  <RowActions label={`Aksi untuk invoice ${inv.invoice_number || ''}`.trim()} items={[
+                    { label: 'Lihat', to: `/invoices/view/${inv.id}` },
+                    inv.payment_status !== 'paid' && inv.payment_status !== 'dispatched' && { label: 'Bayar', onClick: () => openPay(inv) },
+                    inv.payment_status !== 'dispatched' && inv.payment_status !== 'cancelled' && { label: 'Edit', to: `/invoices/edit/${inv.id}` },
+                    isAdmin && { label: 'Hapus', danger: true, onClick: () => handleDelete(inv.id) },
+                  ]} />
                 </td>
               </tr>
               );

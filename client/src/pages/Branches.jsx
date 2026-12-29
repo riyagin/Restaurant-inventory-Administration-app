@@ -5,6 +5,7 @@ import {
   getDivisionCategories, createDivisionCategory, deleteDivisionCategory,
   getExpenseCategories, createExpenseCategory, deleteExpenseCategory,
 } from '../api';
+import RowActions from '../components/RowActions';
 
 const idr = (v) =>
   new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(v);
@@ -337,10 +338,10 @@ export default function Branches() {
                           <button onClick={() => setEditBranch(null)} className="btn btn-secondary btn-sm">Batal</button>
                         </>
                       ) : (
-                        <>
-                          <button onClick={() => setEditBranch(b)} className="btn btn-secondary btn-sm">Edit</button>
-                          <button onClick={() => handleDeleteBranch(b.id)} className="btn btn-danger btn-sm">Hapus</button>
-                        </>
+                        <RowActions label={`Aksi untuk ${b.name}`} items={[
+                          { label: 'Edit', onClick: () => setEditBranch(b) },
+                          { label: 'Hapus', danger: true, onClick: () => handleDeleteBranch(b.id) },
+                        ]} />
                       )}
                     </div>
                   </td>
@@ -423,10 +424,10 @@ export default function Branches() {
                               <button onClick={() => setEditDivision(null)} className="btn btn-secondary btn-sm">Batal</button>
                             </>
                           ) : (
-                            <>
-                              <button onClick={() => setEditDivision(d)} className="btn btn-secondary btn-sm">Edit</button>
-                              <button onClick={() => handleDeleteDivision(d.id)} className="btn btn-danger btn-sm">Hapus</button>
-                            </>
+                            <RowActions label={`Aksi untuk ${d.name}`} items={[
+                              { label: 'Edit', onClick: () => setEditDivision(d) },
+                              { label: 'Hapus', danger: true, onClick: () => handleDeleteDivision(d.id) },
+                            ]} />
                           )}
                         </div>
                       </td>

@@ -167,11 +167,7 @@ export default function StockItemDetail() {
         <div>
           <h1 style={{ marginBottom: '0.2rem' }}>{item.name}</h1>
           <div style={{ fontSize: '0.85rem', color: '#888' }}>
-            {item.code} &nbsp;·&nbsp;
-            <span style={{ background: '#e8f5e9', color: '#388e3c', fontWeight: 600, fontSize: '0.78rem', padding: '0.1rem 0.45rem', borderRadius: '4px' }}>
-              Stok
-            </span>
-            &nbsp;·&nbsp; {item.units?.map((u) => u.name).join(' → ')}
+            {item.code} &nbsp;·&nbsp; {item.units?.map((u) => u.name).join(' → ')}
           </div>
         </div>
         <div style={{ display: 'flex', gap: '0.6rem' }}>

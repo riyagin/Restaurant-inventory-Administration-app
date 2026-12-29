@@ -5,6 +5,7 @@ import {
   getPublicHolidays, createPublicHoliday, deletePublicHoliday,
   getAttendanceDevices, createAttendanceDevice, setAttendanceDeviceActive, deleteAttendanceDevice,
 } from '../../api';
+import RowActions from '../../components/RowActions';
 
 const ISO_DAYS = [
   { n: 1, label: 'Sen' }, { n: 2, label: 'Sel' }, { n: 3, label: 'Rab' },
@@ -230,13 +231,17 @@ function DeviceSection({ branches }) {
               <td style={{ fontWeight: 500 }}>{d.name}</td>
               <td>{d.branch_name || <span style={{ color: '#bbb' }}>—</span>}</td>
               <td>
-                <span style={{ background: d.is_active ? '#e8f5e9' : '#fdecea', color: d.is_active ? '#2e7d32' : '#c62828', padding: '0.1rem 0.5rem', borderRadius: '4px', fontSize: '0.78rem', fontWeight: 600 }}>
-                  {d.is_active ? 'Aktif' : 'Nonaktif'}
-                </span>
+                {!d.is_active && (
+                  <span style={{ background: '#fdecea', color: '#c62828', padding: '0.1rem 0.5rem', borderRadius: '4px', fontSize: '0.78rem', fontWeight: 600 }}>
+                    Nonaktif
+                  </span>
+                )}
               </td>
-              <td style={{ display: 'flex', gap: '0.4rem' }}>
-                <button className="btn btn-secondary btn-sm" onClick={() => toggle(d)}>{d.is_active ? 'Nonaktifkan' : 'Aktifkan'}</button>
-                <button className="btn btn-secondary btn-sm" onClick={() => remove(d.id)}>Hapus</button>
+              <td>
+                <RowActions label={`Aksi untuk ${d.name}`} items={[
+                  { label: d.is_active ? 'Nonaktifkan' : 'Aktifkan', onClick: () => toggle(d) },
+                  { label: 'Hapus', danger: true, onClick: () => remove(d.id) },
+                ]} />
               </td>
             </tr>
           ))}

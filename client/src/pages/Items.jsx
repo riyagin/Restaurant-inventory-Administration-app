@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { getItems, deleteItem, createItem, updateItem } from '../api';
+import RowActions from '../components/RowActions';
 
 import { todayWIB } from '../time';
 // Stock and non-stock items have different history pages: stock items get
@@ -494,10 +495,9 @@ export default function Items() {
                 </td>
                 <td style={{color:'#888',fontSize:'0.85rem'}}>{item.code}</td>
                 <td>
-                  {item.is_stock === false ? (
+                  {/* Stock is the default kind; only the exception is tagged. */}
+                  {item.is_stock === false && (
                     <span className="badge" style={{background:'#fff3e0',color:'#f57c00'}}>Non-Stok</span>
-                  ) : (
-                    <span className="badge" style={{background:'#e8f5e9',color:'#388e3c'}}>Stok</span>
                   )}
                 </td>
                 <td><UnitChain units={item.units} /></td>
@@ -525,11 +525,11 @@ export default function Items() {
                   )}
                 </td>
                 <td>
-                  <div className="actions">
-                    <Link to={historyPath(item)} className="btn btn-secondary btn-sm">Riwayat</Link>
-                    <Link to={`/items/edit/${item.id}`} className="btn btn-secondary btn-sm">Edit</Link>
-                    <button onClick={() => handleDelete(item.id)} className="btn btn-danger btn-sm">Hapus</button>
-                  </div>
+                  <RowActions label={`Aksi untuk ${item.name}`} items={[
+                    { label: 'Riwayat', to: historyPath(item) },
+                    { label: 'Edit', to: `/items/edit/${item.id}` },
+                    { label: 'Hapus', danger: true, onClick: () => handleDelete(item.id) },
+                  ]} />
                 </td>
               </tr>
             ))}

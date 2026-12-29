@@ -11,6 +11,7 @@ import { canApprove } from '../../roles';
 import { BackdatedBadge } from './LeaveRuleWidgets';
 import Pagination from '../../components/Pagination';
 import SearchBox from '../../components/SearchBox';
+import RowActions from '../../components/RowActions';
 import { normRequest, rowKey, fmtDate, useDebounced, PAGE_SIZE } from './requestRows';
 import PersonAvatar from '../../components/PersonAvatar';
 import EmployeePhoto from '../../components/EmployeePhoto';
@@ -283,10 +284,10 @@ export default function Approvals() {
                 <td style={{ textAlign: 'center' }}>{r.detail}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {manager && (
-                    <span style={{ display: 'flex', gap: '0.3rem' }}>
-                      {!r.expired && <button className="btn btn-sm btn-primary" onClick={() => setDecision({ action: 'approve', request: r })}>Setujui</button>}
-                      <button className="btn btn-sm btn-secondary" onClick={() => setDecision({ action: 'reject', request: r })}>Tolak</button>
-                    </span>
+                    <RowActions label={`Aksi untuk pengajuan ${r.employee_name || ''}`.trim()} items={[
+                      !r.expired && { label: 'Setujui', onClick: () => setDecision({ action: 'approve', request: r }) },
+                      { label: 'Tolak', danger: true, onClick: () => setDecision({ action: 'reject', request: r }) },
+                    ]} />
                   )}
                 </td>
               </tr>

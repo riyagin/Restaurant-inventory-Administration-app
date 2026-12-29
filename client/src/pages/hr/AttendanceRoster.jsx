@@ -63,6 +63,8 @@ function buildGroups(rows, by, multiBranch) {
 }
 
 function ArrivalPill({ arrival }) {
+  // Arrived and shift-not-started are the normal states — the detail line already says which.
+  if (arrival === 'arrived' || arrival === 'upcoming') return null;
   const a = ARRIVAL[arrival];
   return <span style={{ background: a.bg, color: a.color, padding: '0.1rem 0.5rem', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap' }}>{a.label}</span>;
 }

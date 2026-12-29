@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getPositions, createPosition, updatePosition, deletePosition } from '../../api';
+import RowActions from '../../components/RowActions';
 
 export default function Positions() {
   const [rows, setRows]     = useState([]);
@@ -85,15 +86,15 @@ export default function Positions() {
               <tr key={p.id}>
                 <td style={{ fontWeight: 500 }}>{p.name}</td>
                 <td>
-                  <span className="badge" style={{ background: p.is_active ? '#e6f4ea' : '#fce8e6', color: p.is_active ? '#1e7e34' : '#c5221f' }}>
-                    {p.is_active ? 'Aktif' : 'Nonaktif'}
-                  </span>
+                  {!p.is_active && (
+                    <span className="badge" style={{ background: '#fce8e6', color: '#c5221f' }}>Nonaktif</span>
+                  )}
                 </td>
                 <td>
-                  <div className="actions">
-                    <button onClick={() => openEdit(p)} className="btn btn-secondary btn-sm">Edit</button>
-                    <button onClick={() => handleDelete(p.id)} className="btn btn-danger btn-sm">Hapus</button>
-                  </div>
+                  <RowActions label={`Aksi untuk ${p.name}`} items={[
+                    { label: 'Edit', onClick: () => openEdit(p) },
+                    { label: 'Hapus', danger: true, onClick: () => handleDelete(p.id) },
+                  ]} />
                 </td>
               </tr>
             ))}

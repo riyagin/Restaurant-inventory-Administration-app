@@ -30,15 +30,17 @@ const STATUS_STYLES = {
   resigned: { label: 'Resign',   bg: '#f3e8ff', color: '#7b2cbf' },
 };
 
+// Indicators below tag only the exception; the normal state (active, face
+// enrolled, permanent) stays blank so the odd rows stand out.
 function StatusBadge({ status }) {
+  if (status === 'active') return null;
   const s = STATUS_STYLES[status] || STATUS_STYLES.inactive;
   return <span className="badge" style={{ background: s.bg, color: s.color }}>{s.label}</span>;
 }
 
 function FaceBadge({ hasFace }) {
-  return hasFace
-    ? <span className="badge" style={{ background: '#e6f4ea', color: '#1e7e34' }} title="Data wajah sudah terekam">✓ Terdaftar</span>
-    : <span className="badge" style={{ background: '#eef1f6', color: '#8a93a6' }} title="Belum ada data wajah">Belum</span>;
+  if (hasFace) return null;
+  return <span className="badge" style={{ background: '#eef1f6', color: '#8a93a6' }} title="Belum ada data wajah">Belum</span>;
 }
 
 function EmploymentBadge({ type, contractEnd }) {
@@ -58,9 +60,7 @@ function EmploymentBadge({ type, contractEnd }) {
       </span>
     );
   }
-  if (type !== 'contract') {
-    return <span className="badge" style={{ background: '#eef1f6', color: '#445' }}>Tetap</span>;
-  }
+  if (type !== 'contract') return null; // tetap (permanent)
   const days = contractDaysLeft(contractEnd);
   const expiring = days != null && days <= 30;
   return (

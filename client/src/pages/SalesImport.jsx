@@ -1054,15 +1054,16 @@ export default function SalesImport() {
                   </span>
                 )}
               </div>
-              <div style={{
-                display: 'flex', alignItems: 'center', gap: '0.5rem',
-                padding: '0.5rem 0.9rem', borderRadius: '6px',
-                background: balanced ? '#e6f9f0' : '#fff8e1',
-                color: balanced ? '#1b5e45' : '#b45309',
-                fontWeight: 600, fontSize: '0.9rem',
-              }}>
-                {balanced ? '✓ Seimbang' : '⚠ Tidak seimbang'}
-              </div>
+              {!balanced && (
+                <div style={{
+                  display: 'flex', alignItems: 'center', gap: '0.5rem',
+                  padding: '0.5rem 0.9rem', borderRadius: '6px',
+                  background: '#fff8e1', color: '#b45309',
+                  fontWeight: 600, fontSize: '0.9rem',
+                }}>
+                  ⚠ Tidak seimbang
+                </div>
+              )}
               {error && <div style={{ color: '#e74c3c', fontWeight: 500, fontSize: '0.88rem' }}>{error}</div>}
               <button
                 onClick={handleSubmit}

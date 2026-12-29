@@ -6,6 +6,7 @@ import {
 } from '../../api';
 import { canApprove } from '../../roles';
 import EmployeePicker from '../../components/EmployeePicker';
+import RowActions from '../../components/RowActions';
 import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom } from './leaveRules';
 import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField, CancelFromField } from './LeaveRuleWidgets';
 import LeaveBalancesPanel from './LeaveBalancesPanel';
@@ -384,15 +385,11 @@ export default function LeaveRequests() {
                 <td style={{ textAlign: 'center' }}>{rq.day_count}</td>
                 <td><StatusChip status={rq.status} /></td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <span style={{ display: 'flex', gap: '0.3rem', flexWrap: 'nowrap' }}>
-                    {rq.status === 'pending' && manager && (<>
-                      <button className="btn btn-sm btn-primary" onClick={() => setDecision({ action: 'approve', request: rq })}>Setujui</button>
-                      <button className="btn btn-sm btn-secondary" onClick={() => setDecision({ action: 'reject', request: rq })}>Tolak</button>
-                    </>)}
-                    {(rq.status === 'pending' || rq.status === 'approved') && (
-                      <button className="btn btn-sm btn-link" onClick={() => setDecision({ action: 'cancel', request: rq })}>Batalkan</button>
-                    )}
-                  </span>
+                  <RowActions label={`Aksi untuk pengajuan ${rq.employee_name || ''}`.trim()} items={[
+                    rq.status === 'pending' && manager && { label: 'Setujui', onClick: () => setDecision({ action: 'approve', request: rq }) },
+                    rq.status === 'pending' && manager && { label: 'Tolak', danger: true, onClick: () => setDecision({ action: 'reject', request: rq }) },
+                    (rq.status === 'pending' || rq.status === 'approved') && { label: 'Batalkan', onClick: () => setDecision({ action: 'cancel', request: rq }) },
+                  ]} />
                 </td>
               </tr>
             ))}

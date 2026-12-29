@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getWageComponents, createWageComponent, updateWageComponent, deleteWageComponent } from '../../api';
+import RowActions from '../../components/RowActions';
 import GradeScaleEditor from './GradeScaleEditor';
 
 const TYPE_LABELS = {
@@ -181,20 +182,16 @@ export default function WageComponents() {
                 <td>{CALC_LABELS[c.calc_method] || CALC_LABELS.fixed}</td>
                 <td>{c.grade_linked ? <span className="badge" style={{ background: '#efe8fb', color: '#5b3cc4' }}>Ikut grade</span> : '—'}</td>
                 <td>
-                  <button
-                    onClick={() => toggleActive(c)}
-                    className="badge"
-                    style={{ border: 'none', cursor: 'pointer', background: c.is_active ? '#e6f4ea' : '#fce8e6', color: c.is_active ? '#1e7e34' : '#c5221f' }}
-                    title="Klik untuk mengubah status"
-                  >
-                    {c.is_active ? 'Aktif' : 'Nonaktif'}
-                  </button>
+                  {!c.is_active && (
+                    <span className="badge" style={{ background: '#fce8e6', color: '#c5221f' }}>Nonaktif</span>
+                  )}
                 </td>
                 <td>
-                  <div className="actions">
-                    <button onClick={() => openEdit(c)} className="btn btn-secondary btn-sm">Edit</button>
-                    <button onClick={() => handleDelete(c)} className="btn btn-danger btn-sm">Hapus</button>
-                  </div>
+                  <RowActions label={`Aksi untuk ${c.name}`} items={[
+                    { label: 'Edit', onClick: () => openEdit(c) },
+                    { label: c.is_active ? 'Nonaktifkan' : 'Aktifkan', onClick: () => toggleActive(c) },
+                    { label: 'Hapus', danger: true, onClick: () => handleDelete(c) },
+                  ]} />
                 </td>
               </tr>
             ))}

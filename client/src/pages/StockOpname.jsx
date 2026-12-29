@@ -5,6 +5,7 @@ import {
   getWarehouses, getAllInventory, createStockOpname, getStockOpname,
   getStockOpnameDrafts, createStockOpnameDraft, updateStockOpnameDraft, deleteStockOpnameDraft,
 } from '../api';
+import RowActions from '../components/RowActions';
 
 import { fmtInstantDate } from '../time';
 const idr = (v) =>
@@ -344,10 +345,10 @@ export default function StockOpname() {
                       <td style={{ fontSize: '0.85rem', color: '#888' }}>{d.notes ?? '—'}</td>
                       <td style={{ fontSize: '0.82rem', color: '#999' }}>{fmt(d.updated_at)}</td>
                       <td>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button className="btn btn-primary btn-sm" onClick={e => { e.stopPropagation(); resumeDraft(d); }}>Lanjutkan</button>
-                          <button className="btn btn-danger btn-sm" onClick={e => handleDiscardDraft(d.id, e)}>Hapus</button>
-                        </div>
+                        <RowActions label={`Aksi untuk draft ${d.warehouse_name}`} items={[
+                          { label: 'Lanjutkan', onClick: () => resumeDraft(d) },
+                          { label: 'Hapus', danger: true, onClick: (e) => handleDiscardDraft(d.id, e) },
+                        ]} />
                       </td>
                     </tr>
                   ))}

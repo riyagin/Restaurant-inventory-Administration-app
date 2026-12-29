@@ -5,6 +5,7 @@ import {
   updateDailyPurchaseTemplate, deleteDailyPurchaseTemplate, getDivisions,
 } from '../../api';
 import SearchSelect from '../../components/SearchSelect';
+import RowActions from '../../components/RowActions';
 import { PanelToolbar, FormCard, EmptyRow, Muted } from './shared';
 
 // Templates for the shopping runs that repeat.
@@ -264,11 +265,11 @@ export default function DailyPurchasePanel({ master, onCount }) {
                         : `${t.line_count || 0} baris`}
                     </td>
                     <td>
-                      <div className="actions">
-                        <Link to={`/daily-purchases/new?template=${t.id}`} className="btn btn-primary btn-sm">Gunakan</Link>
-                        <button onClick={() => startEdit(entry)} className="btn btn-secondary btn-sm">Edit</button>
-                        <button onClick={() => remove(entry)} className="btn btn-danger btn-sm">Hapus</button>
-                      </div>
+                      <RowActions label={`Aksi untuk ${t.name}`} items={[
+                        { label: 'Gunakan', to: `/daily-purchases/new?template=${t.id}` },
+                        { label: 'Edit', onClick: () => startEdit(entry) },
+                        { label: 'Hapus', danger: true, onClick: () => remove(entry) },
+                      ]} />
                     </td>
                   </tr>
                 );
