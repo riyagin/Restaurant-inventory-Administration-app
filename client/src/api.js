@@ -376,6 +376,7 @@ export const deleteExpenseCategory = (id) => api.delete(`/expense-categories/${i
 // of keeping the place open, and they have their own screen under Admin.
 export const getOperationalExpenses = (params) => api.get('/operational-expenses', { params });
 export const createOperationalExpense = (data) => api.post('/operational-expenses', data);
+export const updateOperationalExpense = (id, data) => api.put(`/operational-expenses/${id}`, data);
 export const cancelOperationalExpense = (id, reason) => api.post(`/operational-expenses/${id}/cancel`, { reason });
 // Annual rent payments with their month-by-month amortization schedule.
 export const getAnnualRents = (params) => api.get('/operational-expenses/annual', { params });
@@ -397,6 +398,7 @@ export const parsePosXlsx    = (formData) => api.post('/pos-import/parse', formD
 export const confirmPosImport = (data) => api.post('/pos-import/confirm', data);
 export const getPosImports    = () => api.get('/pos-import');
 export const deletePosImport  = (id)  => api.delete(`/pos-import/${id}`);
+export const getPosImportAudit = (batchId) => api.get(`/pos-import/batches/${batchId}`);
 
 export const getRecipes = () => api.get('/recipes');
 export const getRecipe = (id) => api.get(`/recipes/${id}`);

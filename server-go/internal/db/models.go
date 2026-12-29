@@ -945,6 +945,18 @@ type PosImport struct {
 	TotalAmount int64              `json:"total_amount"`
 	CreatedBy   pgtype.UUID        `json:"created_by"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	BatchID     pgtype.UUID        `json:"batch_id"`
+}
+
+type PosImportBatch struct {
+	ID          pgtype.UUID        `json:"id"`
+	Filename    string             `json:"filename"`
+	Parsed      []byte             `json:"parsed"`
+	ParsedBy    pgtype.UUID        `json:"parsed_by"`
+	ParsedAt    pgtype.Timestamptz `json:"parsed_at"`
+	Submitted   []byte             `json:"submitted"`
+	ConfirmedBy pgtype.UUID        `json:"confirmed_by"`
+	ConfirmedAt pgtype.Timestamptz `json:"confirmed_at"`
 }
 
 type PosImportLine struct {

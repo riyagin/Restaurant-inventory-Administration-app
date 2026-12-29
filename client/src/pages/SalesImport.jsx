@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAccounts, getBranches, getDivisions, getDivisionCategories, getWarehouses, parsePosXlsx, confirmPosImport, getPosImports, deletePosImport } from '../api';
 import CurrencyInput from '../components/CurrencyInput';
+import PosImportAudit, { PosAuditBadge } from '../components/PosImportAudit';
+import { canViewReports } from '../roles';
 
 import { fmtDateTime } from '../time';
 const idr = (v) =>
@@ -23,6 +25,8 @@ export default function SalesImport() {
   const [imports, setImports]       = useState([]);
   const [parsed, setParsed]       = useState(null);
   const [filename, setFilename]   = useState('');
+  // The server's record of what the file said — confirm must name it (audit).
+  const [batchId, setBatchId]     = useState(null);
   const [description, setDescription] = useState('');
   const [selectedBranchId, setSelectedBranchId] = useState('');
   const [divisionCategories, setDivisionCategories] = useState([]);
@@ -165,6 +169,7 @@ export default function SalesImport() {
       const r = await parsePosXlsx(form);
       const data = r.data;
       setParsed(data);
+      setBatchId(data.batch_id);
       setFilename(data.filename || file.name);
       setDescription(`POS Import ${data.date || file.name}`);
 
@@ -365,7 +370,17 @@ export default function SalesImport() {
         return { date: d.date, description: `${description}${dates.length > 1 ? ` (${d.date})` : ''}`, revenue_mappings: rev, cash_mappings: cash, discount_mappings: disc, expense_mappings: biaya };
       });
 
-      await confirmPosImport({ imports, filename });
+      // Applied commission rows, for the audit: the cash figure the commission
+      // was measured against, and the amount typed as actually received.
+      const commissions = commissionMappings
+        .filter(cm => cm.applied_commission != null && cm.payment_label)
+        .map(cm => ({
+          payment_label: cm.payment_label,
+          pos_amount: Math.round(Number(cm.real_amount) + Number(cm.applied_commission)),
+          real_amount: Math.round(Number(cm.real_amount)),
+        }));
+
+      await confirmPosImport({ imports, filename, batch_id: batchId, commissions });
       setDone(true);
       setParsed(null);
       setRevMappings([]); setCashMappings([]); setDiscMappings([]); setBiayaMappings([]);
@@ -397,7 +412,7 @@ export default function SalesImport() {
     setCommissionMappings([]); setCommissionApplied(false);
     setBiayaRows([]); setSkippedRows([]); setShowRawRows(false);
     setDivisionCategories([]);
-    setError(''); setDone(false); setFilename('');
+    setError(''); setDone(false); setFilename(''); setBatchId(null);
     setSelectedBranchId('');
     if (fileRef.current) fileRef.current.value = '';
   };
@@ -1206,6 +1221,7 @@ export default function SalesImport() {
                 <th>File Sumber</th>
                 <th>Dicatat oleh</th>
                 <th>Waktu Dicatat</th>
+                <th title="Perbandingan angka file POS dengan angka yang disimpan">Audit</th>
                 <th></th>
                 <th></th>
               </tr>
@@ -1220,6 +1236,7 @@ export default function SalesImport() {
                     <td style={{ color: '#888', fontSize: '0.82rem' }}>{imp.source_file || '—'}</td>
                     <td style={{ color: '#888', fontSize: '0.82rem' }}>{imp.created_by_name || '—'}</td>
                     <td style={{ color: '#888', fontSize: '0.82rem' }}>{fmtDateTime(imp.created_at, { day: 'numeric', month: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</td>
+                    <td><PosAuditBadge audit={imp.audit} /></td>
                     <td style={{ color: '#aaa', fontSize: '0.75rem', userSelect: 'none' }}>{expandedImport === imp.id ? '▼' : '▶'}</td>
                     <td onClick={e => e.stopPropagation()}>
                       <button
@@ -1234,7 +1251,7 @@ export default function SalesImport() {
                   </tr>
                   {expandedImport === imp.id && (
                     <tr key={`${imp.id}-detail`}>
-                      <td colSpan={8} style={{ background: '#f8f9ff', padding: '0.75rem 1.5rem' }}>
+                      <td colSpan={9} style={{ background: '#f8f9ff', padding: '0.75rem 1.5rem' }}>
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '1.5rem' }}>
                           <div>
                             <div style={{ fontSize: '0.78rem', fontWeight: 600, color: '#666', textTransform: 'uppercase', marginBottom: '0.5rem' }}>Pendapatan (Kredit)</div>
@@ -1283,6 +1300,11 @@ export default function SalesImport() {
                             ))}
                           </div>
                         </div>
+                        {imp.batch_id && canViewReports() && (
+                          <div style={{ marginTop: '1rem', paddingTop: '0.9rem', borderTop: '1px solid #e3e8f5' }}>
+                            <PosImportAudit key={imp.batch_id} batchId={imp.batch_id} />
+                          </div>
+                        )}
                       </td>
                     </tr>
                   )}

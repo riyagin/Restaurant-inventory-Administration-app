@@ -410,6 +410,229 @@ const (
 	billingAnnual  = "annual"
 )
 
+// Update — PUT /api/operational-expenses/{id}
+//
+// A monthly row is fully editable. When the money changes (amount, payment date,
+// category, or the account that paid), the old entry is reversed on its own date
+// and the new one posted on the new date, the same way an invoice revision does,
+// so the old month nets to zero instead of being rewritten. Reference, notes,
+// billed month and due date touch no ledger line and only update the row.
+//
+// An annual rent row accepts reference and notes only. Its amount and date drive
+// a twelve-month amortization schedule that is partly posted already; changing
+// them means cancelling and recording it again.
+func (h *OperationalExpensesHandler) Update(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "ID tidak valid")
+		return
+	}
+	var body struct {
+		Date            string `json:"date"`
+		PeriodMonth     string `json:"period_month"`
+		CategoryID      string `json:"category_id"`
+		CreditAccountID string `json:"credit_account_id"`
+		Amount          int64  `json:"amount"`
+		Reference       string `json:"reference"`
+		Notes           string `json:"notes"`
+		DueDate         string `json:"due_date"`
+	}
+	if err := parseBody(r, &body); err != nil {
+		respondError(w, http.StatusBadRequest, "format permintaan tidak valid")
+		return
+	}
+
+	ctx := r.Context()
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var old struct {
+		number, status, billing string
+		amount                  int64
+		date, period, dueDate   pgtype.Date
+		categoryID              pgtype.UUID
+		debitID, creditID       pgtype.UUID
+		reference, notes        string
+	}
+	err = tx.QueryRow(ctx, `
+		SELECT number, status, billing, amount, date, period_month, due_date,
+		       category_id, debit_account_id, credit_account_id,
+		       COALESCE(reference, ''), COALESCE(notes, '')
+		FROM operational_expenses WHERE id = $1 FOR UPDATE`, pgUUID(id)).
+		Scan(&old.number, &old.status, &old.billing, &old.amount, &old.date, &old.period, &old.dueDate,
+			&old.categoryID, &old.debitID, &old.creditID, &old.reference, &old.notes)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusNotFound, "beban operasional tidak ditemukan")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "gagal mengambil data beban operasional")
+		return
+	}
+	if old.status == "cancelled" {
+		respondError(w, http.StatusConflict, "beban operasional yang sudah dibatalkan tidak dapat diubah")
+		return
+	}
+
+	reference := strings.TrimSpace(body.Reference)
+	notes := strings.TrimSpace(body.Notes)
+	qtx := h.queries.WithTx(tx)
+	logEdit := func(desc string) {
+		_ = service.LogActivity(ctx, qtx, service.LogParams{
+			UserID:      middleware.UserIDFromCtx(ctx),
+			Username:    middleware.UsernameFromCtx(ctx),
+			Action:      "UPDATE",
+			EntityType:  "operational_expense",
+			EntityID:    id,
+			Description: desc,
+		})
+	}
+
+	if old.billing == billingAnnual {
+		if _, err := tx.Exec(ctx, `
+			UPDATE operational_expenses SET reference = $1, notes = $2 WHERE id = $3`,
+			reference, notes, pgUUID(id)); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal menyimpan perubahan")
+			return
+		}
+		logEdit(fmt.Sprintf("Mengubah keterangan sewa tahunan %s", old.number))
+		if err := tx.Commit(ctx); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal menyimpan perubahan")
+			return
+		}
+		respondJSON(w, http.StatusOK, map[string]any{"id": uuidBytesToString(id), "reposted": false})
+		return
+	}
+
+	if body.Amount <= 0 {
+		respondError(w, http.StatusBadRequest, "jumlah harus lebih dari 0")
+		return
+	}
+	date, err := parseDayParam(body.Date)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "tanggal tidak valid")
+		return
+	}
+	period, err := parseMonthParam(body.PeriodMonth)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "bulan tagihan tidak valid")
+		return
+	}
+	dueDate := pgtype.Date{}
+	if strings.TrimSpace(body.DueDate) != "" {
+		d, err := parseDayParam(body.DueDate)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "tanggal jatuh tempo tidak valid")
+			return
+		}
+		dueDate = pgtype.Date{Time: d, Valid: true}
+	}
+	categoryID, err := parseUUID(body.CategoryID)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "kategori tidak valid")
+		return
+	}
+	creditID, err := parseUUID(body.CreditAccountID)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "akun sumber dana tidak valid")
+		return
+	}
+
+	// Branch and debit account follow the category, as on create.
+	var branchID, debitID pgtype.UUID
+	var categoryName, branchName string
+	err = tx.QueryRow(ctx, `
+		SELECT d.branch_id, oec.account_id, oec.name, b.name
+		FROM operational_expense_categories oec
+		JOIN divisions d ON d.id = oec.division_id
+		JOIN branches b ON b.id = d.branch_id
+		WHERE oec.id = $1`, pgUUID(categoryID)).
+		Scan(&branchID, &debitID, &categoryName, &branchName)
+	if err != nil {
+		respondError(w, http.StatusNotFound, "kategori beban operasional tidak ditemukan")
+		return
+	}
+	if debitID.Bytes == creditID {
+		respondError(w, http.StatusBadRequest, "akun beban dan akun sumber dana tidak boleh sama")
+		return
+	}
+	credit, err := qtx.GetAccountByID(ctx, pgUUID(creditID))
+	if err != nil {
+		respondError(w, http.StatusNotFound, "akun sumber dana tidak ditemukan")
+		return
+	}
+
+	repost := body.Amount != old.amount ||
+		!date.Equal(old.date.Time) ||
+		debitID.Bytes != old.debitID.Bytes ||
+		creditID != old.creditID.Bytes
+
+	if repost {
+		// Dated on the old date so the original nets to zero in its own period.
+		if _, err := service.Post(ctx, qtx, service.Entry{
+			Date:        old.date.Time,
+			SourceType:  service.SourceOperationalExpense,
+			SourceID:    id,
+			Description: fmt.Sprintf("Pembalikan beban operasional %s (revisi)", old.number),
+			CreatedBy:   middleware.UserIDFromCtx(ctx),
+			Lines: []service.Line{
+				service.Dr(old.creditID.Bytes, old.amount),
+				service.Cr(old.debitID.Bytes, old.amount),
+			},
+		}); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal mencatat jurnal pembalikan")
+			return
+		}
+		if _, err := service.Post(ctx, qtx, service.Entry{
+			Date:       date,
+			SourceType: service.SourceOperationalExpense,
+			SourceID:   id,
+			Description: fmt.Sprintf("Beban operasional %s (revisi): %s - %s %s (%s)",
+				old.number, branchName, categoryName, period.Format("Jan 2006"), credit.Name),
+			CreatedBy: middleware.UserIDFromCtx(ctx),
+			Lines: []service.Line{
+				service.Dr(debitID.Bytes, body.Amount),
+				service.Cr(creditID, body.Amount),
+			},
+		}); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal mencatat jurnal beban operasional")
+			return
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE operational_expenses
+		SET date = $1, period_month = $2, branch_id = $3, category_id = $4,
+		    debit_account_id = $5, credit_account_id = $6, amount = $7,
+		    reference = $8, notes = $9, due_date = $10
+		WHERE id = $11`,
+		pgtype.Date{Time: date, Valid: true}, pgtype.Date{Time: period, Valid: true},
+		branchID, pgUUID(categoryID), debitID, pgUUID(creditID), body.Amount,
+		reference, notes, dueDate, pgUUID(id)); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan perubahan")
+		return
+	}
+
+	desc := fmt.Sprintf("Mengubah beban operasional %s: %s - %s %s", old.number, branchName, categoryName, period.Format("Jan 2006"))
+	if body.Amount != old.amount {
+		desc += fmt.Sprintf(" (jumlah %d → %d)", old.amount, body.Amount)
+	}
+	if repost {
+		desc += " — jurnal dibalik dan dicatat ulang"
+	}
+	logEdit(desc)
+
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan perubahan")
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"id": uuidBytesToString(id), "reposted": repost})
+}
+
 // Cancel — POST /api/operational-expenses/{id}/cancel (reversal dated today)
 func (h *OperationalExpensesHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "id"))

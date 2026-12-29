@@ -65,7 +65,24 @@ func cleanupPOSImport(t *testing.T, pool *pgxpool.Pool, filename string) {
 			`DELETE FROM pos_import_lines WHERE import_id IN (SELECT id FROM pos_imports WHERE source_file = $1)`,
 			filename)
 		pool.Exec(ctx, `DELETE FROM pos_imports WHERE source_file = $1`, filename)
+		pool.Exec(ctx, `DELETE FROM pos_import_batches WHERE filename = $1`, filename)
 	})
+}
+
+// newPOSBatch stands in for POST /parse: a confirm must name the batch the
+// parse stored. parsed is the stored parser snapshot (JSON object).
+func newPOSBatch(t *testing.T, pool *pgxpool.Pool, filename, parsed string) string {
+	t.Helper()
+	var id uuid.UUID
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO pos_import_batches (filename, parsed) VALUES ($1, $2::jsonb) RETURNING id`,
+		filename, parsed).Scan(&id); err != nil {
+		t.Fatalf("insert pos_import_batch: %v", err)
+	}
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), `DELETE FROM pos_import_batches WHERE id = $1`, id)
+	})
+	return id.String()
 }
 
 // TestPOSImportConfirm_RevenueAndCashUpdated is the primary account-binding
@@ -82,6 +99,7 @@ func TestPOSImportConfirm_RevenueAndCashUpdated(t *testing.T) {
 
 	rr := postJSON(t, h.Confirm, authCtx, map[string]any{
 		"filename": filename,
+		"batch_id": newPOSBatch(t, pool, filename, `{}`),
 		"imports": []map[string]any{{
 			"date": "2026-06-01", "description": "Test",
 			"revenue_mappings":  []map[string]any{{"label": "F&B", "account_id": accts.revenueID.String(), "amount": 1000000}},
@@ -130,6 +148,7 @@ func TestPOSImportConfirm_DeliveryFeeIsRevenue(t *testing.T) {
 
 	rr := postJSON(t, h.Confirm, authCtx, map[string]any{
 		"filename": filename,
+		"batch_id": newPOSBatch(t, pool, filename, `{}`),
 		"imports": []map[string]any{{
 			"date": "2026-06-02", "description": "With expense",
 			"revenue_mappings":  []map[string]any{{"label": "Rev", "account_id": accts.revenueID.String(), "amount": 500000}},
@@ -186,6 +205,7 @@ func TestPOSImportConfirm_MultiDateIndependent(t *testing.T) {
 
 	rr := postJSON(t, h.Confirm, authCtx, map[string]any{
 		"filename": filename,
+		"batch_id": newPOSBatch(t, pool, filename, `{}`),
 		"imports": []map[string]any{
 			{
 				"date": "2026-06-01", "description": "Day 1",
@@ -263,6 +283,7 @@ func TestPOSImportConfirm_LinesCreated(t *testing.T) {
 
 	rr := postJSON(t, h.Confirm, authCtx, map[string]any{
 		"filename": filename,
+		"batch_id": newPOSBatch(t, pool, filename, `{}`),
 		"imports": []map[string]any{{
 			"date": "2026-06-10", "description": "Lines test",
 			"revenue_mappings":  []map[string]any{{"label": "F&B", "account_id": accts.revenueID.String(), "amount": 800000}},
@@ -297,5 +318,132 @@ func TestPOSImportConfirm_LinesCreated(t *testing.T) {
 	}
 	if bal := getBalance(t, pool, accts.discountID); bal != 0 {
 		t.Errorf("discount account balance = %d, want 0", bal)
+	}
+}
+
+// TestPOSImportAudit_EditsAndCommission covers the audit end to end: the
+// parse snapshot, a confirm where the operator applies a GoFood commission and
+// also hand-edits one category and one cash line, then the comparison. Only
+// the hand edits count as edits; the commission's effect does not. A second
+// confirm of the same parse is refused.
+func TestPOSImportAudit_EditsAndCommission(t *testing.T) {
+	pool := testutil.OpenDB(t)
+	accts := setupPOSAccounts(t, pool)
+	userID := createTestUser(t, pool)
+	filename := "test-audit-" + uuid.New().String()[:8] + ".xlsx"
+	cleanupPOSImport(t, pool, filename)
+
+	parsed := `{
+		"filename": "` + filename + `", "date": "2026-06-03",
+		"dates": [{"date": "2026-06-03", "totalNet": 1000000, "totalGross": 1000000, "totalDisc": 0, "totalBiaya": 0}],
+		"categories": [
+			{"name": "Food", "gross": 600000, "disc": 0, "net": 600000, "byPayment": [
+				{"payment": "Cash", "gross": 300000, "disc": 0},
+				{"payment": "GoFood", "gross": 300000, "disc": 0}]},
+			{"name": "Drink", "gross": 400000, "disc": 0, "net": 400000, "byPayment": [
+				{"payment": "Cash", "gross": 400000, "disc": 0}]}
+		],
+		"payments": [
+			{"name": "Cash", "gross": 700000, "disc": 0, "net": 700000},
+			{"name": "GoFood", "gross": 300000, "disc": 0, "net": 300000}
+		],
+		"total": 1000000, "totalGross": 1000000, "totalDisc": 0, "totalBiaya": 0
+	}`
+	batchID := newPOSBatch(t, pool, filename, parsed)
+
+	h := handler.NewPOSImportHandler(pool, db.New(pool))
+	authCtx := middleware.ContextWithClaims(context.Background(), testClaims(userID))
+
+	rev, cash := accts.revenueID.String(), accts.cashID.String()
+	body := map[string]any{
+		"filename": filename,
+		"batch_id": batchID,
+		// GoFood paid out 240.000 of 300.000: a 20% commission.
+		"commissions": []map[string]any{{"payment_label": "GoFood", "pos_amount": 300000, "real_amount": 240000}},
+		"imports": []map[string]any{{
+			"date": "2026-06-03", "description": "Audit",
+			"revenue_mappings": []map[string]any{
+				{"label": "Food", "account_id": rev, "amount": 540000},  // 600.000 − 20% of GoFood's 300.000
+				{"label": "Drink", "account_id": rev, "amount": 390000}, // hand-edited from 400.000
+			},
+			"cash_mappings": []map[string]any{
+				{"label": "Cash", "account_id": cash, "amount": 690000}, // hand-edited from 700.000
+				{"label": "GoFood", "account_id": cash, "amount": 240000},
+			},
+			"discount_mappings": []map[string]any{},
+			"expense_mappings":  []map[string]any{},
+		}},
+	}
+	rr := postJSON(t, h.Confirm, authCtx, body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("confirm: expected 201, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	if again := postJSON(t, h.Confirm, authCtx, body); again.Code != http.StatusConflict {
+		t.Errorf("second confirm of the same parse: expected 409, got %d", again.Code)
+	}
+	noBatch := map[string]any{"filename": filename, "imports": body["imports"]}
+	if rr := postJSON(t, h.Confirm, authCtx, noBatch); rr.Code != http.StatusBadRequest {
+		t.Errorf("confirm without batch_id: expected 400, got %d", rr.Code)
+	}
+
+	ar := callWithID(t, h.Audit, authCtx, http.MethodGet, batchID, nil)
+	if ar.Code != http.StatusOK {
+		t.Fatalf("audit: expected 200, got %d: %s", ar.Code, ar.Body.String())
+	}
+	var audit struct {
+		EditedCount int  `json:"edited_count"`
+		DateChanged bool `json:"date_changed"`
+		Rows        []struct {
+			Section       string `json:"section"`
+			Label         string `json:"label"`
+			FileAmount    int64  `json:"file_amount"`
+			CommissionCut int64  `json:"commission_cut"`
+			Saved         int64  `json:"saved"`
+			Diff          int64  `json:"diff"`
+			Edited        bool   `json:"edited"`
+		} `json:"rows"`
+		Commissions []struct {
+			PaymentLabel string  `json:"payment_label"`
+			RealAmount   int64   `json:"real_amount"`
+			Commission   int64   `json:"commission"`
+			Percent      float64 `json:"percent"`
+		} `json:"commissions"`
+		Imports []struct{ ID string } `json:"imports"`
+	}
+	decodeJSON(t, ar, &audit)
+
+	if audit.EditedCount != 2 || audit.DateChanged {
+		t.Errorf("edited_count = %d, date_changed = %v; want 2, false", audit.EditedCount, audit.DateChanged)
+	}
+	want := map[string]struct {
+		cut, diff int64
+		edited    bool
+	}{
+		"revenue/Food":  {60000, 0, false},
+		"revenue/Drink": {0, -10000, true},
+		"cash/Cash":     {0, -10000, true},
+		"cash/GoFood":   {60000, 0, false},
+	}
+	if len(audit.Rows) != len(want) {
+		t.Fatalf("rows = %d, want %d: %+v", len(audit.Rows), len(want), audit.Rows)
+	}
+	for _, r := range audit.Rows {
+		w, ok := want[r.Section+"/"+r.Label]
+		if !ok {
+			t.Errorf("unexpected row %s/%s", r.Section, r.Label)
+			continue
+		}
+		if r.CommissionCut != w.cut || r.Diff != w.diff || r.Edited != w.edited {
+			t.Errorf("%s/%s: cut=%d diff=%d edited=%v; want cut=%d diff=%d edited=%v",
+				r.Section, r.Label, r.CommissionCut, r.Diff, r.Edited, w.cut, w.diff, w.edited)
+		}
+	}
+	if len(audit.Commissions) != 1 || audit.Commissions[0].Commission != 60000 ||
+		audit.Commissions[0].RealAmount != 240000 || audit.Commissions[0].Percent != 20 {
+		t.Errorf("commissions = %+v; want GoFood 240.000 received, 60.000 (20%%)", audit.Commissions)
+	}
+	if len(audit.Imports) != 1 {
+		t.Errorf("imports in batch = %d, want 1", len(audit.Imports))
 	}
 }

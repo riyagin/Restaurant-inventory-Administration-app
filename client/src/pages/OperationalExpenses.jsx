@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  getOperationalExpenses, cancelOperationalExpense,
+  getOperationalExpenses, cancelOperationalExpense, updateOperationalExpense,
   getOperationalExpenseCategories, createOperationalExpenseCategory,
   deleteOperationalExpenseCategory,
-  getBranches,
+  getBranches, getAccounts,
 } from '../api';
 import { isAdminRole } from '../roles';
 import Icon from '../components/Icon';
+import RowActions from '../components/RowActions';
+import CurrencyInput from '../components/CurrencyInput';
 import { OP_KINDS } from './operationalKinds';
 
 import { todayWIB } from '../time';
@@ -55,6 +57,10 @@ export default function OperationalExpenses() {
   const [showCategories, setShowCategories] = useState(false);
   const [newCategory, setNewCategory] = useState('');
 
+  // The row being edited; accounts are fetched the first time the modal opens.
+  const [editing, setEditing] = useState(null);
+  const [accounts, setAccounts] = useState(null);
+
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
@@ -100,6 +106,15 @@ export default function OperationalExpenses() {
       await load();
     } catch (err) {
       setError(err.response?.data?.error || 'Gagal membatalkan');
+    }
+  };
+
+  const openEdit = (row) => {
+    setEditing(row);
+    if (accounts === null) {
+      getAccounts()
+        .then(a => setAccounts((a.data || []).filter(x => x.account_type === 'asset' || x.account_type === 'liability')))
+        .catch(() => setAccounts([]));
     }
   };
 
@@ -315,7 +330,10 @@ export default function OperationalExpenses() {
                   </td>
                   <td>
                     {isAdmin && r.status === 'posted' && (
-                      <button className="btn btn-danger btn-sm" onClick={() => cancel(r)}>Batalkan</button>
+                      <RowActions items={[
+                        { label: 'Edit', onClick: () => openEdit(r) },
+                        { label: 'Batalkan', danger: true, onClick: () => cancel(r) },
+                      ]} />
                     )}
                   </td>
                 </tr>
@@ -357,7 +375,178 @@ export default function OperationalExpenses() {
           })}
         </div>
       </div>
+
+      {editing && (
+        <EditExpenseModal
+          row={editing}
+          categories={categories}
+          accounts={accounts}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); load(); loadCategories(); }}
+        />
+      )}
     </>
+  );
+}
+
+// Editing one row. A monthly bill is fully editable: changing the amount, the
+// payment date, the category or the paying account reverses the old journal
+// entry on its own date and posts a new one. An annual rent row drives a
+// twelve-month amortization schedule, so only its reference and notes change
+// here; anything else means cancelling and recording it again.
+function EditExpenseModal({ row, categories, accounts, onClose, onSaved }) {
+  const annual = row.billing === 'annual';
+  const [form, setForm] = useState({
+    branch_id: row.branch_id,
+    category_id: row.category_id,
+    period_month: String(row.period_month || '').slice(0, 7),
+    date: String(row.date || '').slice(0, 10),
+    due_date: row.due_date ? String(row.due_date).slice(0, 10) : '',
+    credit_account_id: row.credit_account_id,
+    amount: String(row.amount ?? ''),
+    reference: row.reference || '',
+    notes: row.notes || '',
+  });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const set = (k) => (e) => setForm(f => ({ ...f, [k]: e.target.value }));
+
+  const branchCategories = categories.filter(c => c.branch_id === form.branch_id);
+  const branchOptions = [...new Map(categories.map(c => [c.branch_id, c.branch_name])).entries()];
+  const isRent = (categories.find(c => c.id === form.category_id)?.name || '').toLowerCase() === 'sewa';
+
+  const moneyChanged = !annual && (
+    Math.round(Number(form.amount)) !== Number(row.amount) ||
+    form.date !== String(row.date).slice(0, 10) ||
+    form.category_id !== row.category_id ||
+    form.credit_account_id !== row.credit_account_id
+  );
+
+  const changeBranch = (e) => {
+    const branchId = e.target.value;
+    // Keep the same kind of bill when moving branches: Listrik stays Listrik.
+    const currentName = categories.find(c => c.id === form.category_id)?.name;
+    const match = categories.find(c => c.branch_id === branchId && c.name === currentName);
+    setForm(f => ({ ...f, branch_id: branchId, category_id: match?.id || '' }));
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!annual) {
+      if (!form.category_id) { setError('Jenis beban wajib dipilih'); return; }
+      if (!form.credit_account_id) { setError('Sumber dana wajib dipilih'); return; }
+      if (!(Number(form.amount) > 0)) { setError('Jumlah harus lebih dari 0'); return; }
+    }
+    setSaving(true);
+    try {
+      await updateOperationalExpense(row.id, {
+        date: form.date,
+        period_month: form.period_month,
+        category_id: form.category_id,
+        credit_account_id: form.credit_account_id,
+        amount: Math.round(Number(form.amount)),
+        reference: form.reference,
+        notes: form.notes,
+        due_date: isRent && form.due_date ? form.due_date : undefined,
+      });
+      onSaved();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Gagal menyimpan perubahan');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="card modal-card" role="dialog" aria-modal="true" aria-labelledby="edit-opex-title"
+           style={{ maxWidth: '560px' }}>
+        <h2 id="edit-opex-title">Edit {row.number}</h2>
+        <div className="modal-summary">
+          <span>{row.branch_name} · <strong>{row.category_name}</strong></span>
+          <span>{rp(row.amount)}</span>
+          {annual && <span>Sewa tahunan</span>}
+        </div>
+
+        {error && <div className="error-msg" style={{ marginBottom: '1rem' }}>{error}</div>}
+
+        <form onSubmit={submit}>
+          {annual ? (
+            <p style={{ fontSize: '0.82rem', color: '#8a93a3', lineHeight: 1.5, marginTop: 0 }}>
+              Jumlah dan tanggal sewa tahunan menentukan jadwal amortisasi 12 bulan, sebagian sudah
+              dibukukan. Untuk mengubahnya, batalkan catatan ini lalu catat ulang. Di sini hanya
+              referensi dan catatan yang dapat diubah.
+            </p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: '0.85rem' }}>
+              <Field label="Cabang">
+                <select value={form.branch_id} style={fieldStyle} onChange={changeBranch}>
+                  {branchOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </Field>
+              <Field label="Jenis beban">
+                <select value={form.category_id} required style={fieldStyle} onChange={set('category_id')}>
+                  <option value="">— pilih jenis —</option>
+                  {branchCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Bulan tagihan">
+                <input type="month" value={form.period_month} required style={fieldStyle} onChange={set('period_month')} />
+              </Field>
+              <Field label="Jumlah">
+                <CurrencyInput value={form.amount} style={fieldStyle} onChange={set('amount')} />
+              </Field>
+              <Field label="Tanggal bayar">
+                <input type="date" value={form.date} required style={fieldStyle} onChange={set('date')} />
+              </Field>
+              {isRent && (
+                <Field label="Tanggal jatuh tempo" hint="opsional">
+                  <input type="date" value={form.due_date} style={fieldStyle} onChange={set('due_date')} />
+                </Field>
+              )}
+              <Field label="Dibayar dari">
+                <select value={form.credit_account_id} required style={fieldStyle} onChange={set('credit_account_id')}
+                        disabled={accounts === null}>
+                  {accounts === null ? (
+                    <option value={form.credit_account_id}>{row.credit_account_name}</option>
+                  ) : (
+                    <>
+                      <option value="">— pilih akun —</option>
+                      {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </>
+                  )}
+                </select>
+              </Field>
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: '0.85rem', marginTop: '0.85rem' }}>
+            <Field label="No. referensi" hint="opsional">
+              <input value={form.reference} style={fieldStyle} onChange={set('reference')} />
+            </Field>
+            <Field label="Catatan" hint="opsional">
+              <input value={form.notes} style={fieldStyle} onChange={set('notes')} />
+            </Field>
+          </div>
+
+          {moneyChanged && (
+            <div style={{
+              marginTop: '1rem', background: '#fff8e6', border: '1px solid #f0e0b0', color: '#8a6a1f',
+              borderRadius: '8px', padding: '0.6rem 0.9rem', fontSize: '0.82rem', lineHeight: 1.5,
+            }}>
+              Jurnal lama akan dibalik pada tanggal bayar semula, lalu dicatat ulang dengan nilai baru.
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1.5rem' }}>
+            <button type="submit" className="btn btn-primary" disabled={saving} style={{ flex: 1, justifyContent: 'center' }}>
+              {saving ? 'Menyimpan…' : 'Simpan Perubahan'}
+            </button>
+            <button type="button" onClick={onClose} className="btn btn-secondary">Batal</button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 

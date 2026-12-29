@@ -702,14 +702,20 @@ export default function ManpowerPlanning() {
       </div>
 
       {error && <p style={{ color: '#dc2626' }}>{error}</p>}
-      {loading && <p style={{ color: '#6b7280' }}>Memuat...</p>}
+      {/* Only the first load replaces the page with a placeholder. A reload
+          after a save keeps the grid mounted (dimmed until the data lands), so
+          the page and each table's own scroll position stay where the user
+          left them instead of jumping back to the top. */}
+      {loading && !data && <p style={{ color: '#6b7280' }}>Memuat...</p>}
 
-      {!loading && data && view === 'coverage' && (
-        <ShiftCoverageView data={data} date={coverageDate} onCellClick={openCell} />
+      {data && view === 'coverage' && (
+        <div style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.15s' }}>
+          <ShiftCoverageView data={data} date={coverageDate} onCellClick={openCell} />
+        </div>
       )}
 
-      {!loading && data && view === 'grid' && (
-        <>
+      {data && view === 'grid' && (
+        <div style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 0.15s' }}>
           <p style={{ fontSize: 13, color: '#6b7280', marginBottom: '1rem' }}>
             {totalEmployees} karyawan aktif &mdash; {data.dates[0]} s/d {data.dates[data.dates.length - 1]}
           </p>
@@ -843,7 +849,7 @@ export default function ManpowerPlanning() {
               Sudah lewat (pudar, tidak dapat diubah)
             </span>
           </div>
-        </>
+        </div>
       )}
 
       {modal?.type === 'shift' && (

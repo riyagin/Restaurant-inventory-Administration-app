@@ -425,6 +425,7 @@ func main() {
 		r.Get("/api/operational-expense-categories", operationalExpensesHandler.ListCategories)
 		r.Group(func(r chi.Router) {
 			r.Use(appmiddleware.RequireAdmin)
+			r.Put("/api/operational-expenses/{id}", operationalExpensesHandler.Update)
 			r.Post("/api/operational-expenses/{id}/cancel", operationalExpensesHandler.Cancel)
 			r.Post("/api/operational-expense-categories", operationalExpensesHandler.CreateCategory)
 			r.Delete("/api/operational-expense-categories/{id}", operationalExpensesHandler.DeleteCategory)
@@ -563,6 +564,9 @@ func main() {
 		r.Post("/api/pos-import/confirm", posImportHandler.Confirm)
 		r.Get("/api/pos-import", posImportHandler.List)
 		r.Delete("/api/pos-import/{id}", posImportHandler.Delete)
+		// The file-vs-saved comparison is an audit of the person who imported,
+		// so it is gated like the activity log.
+		r.With(appmiddleware.RequireReportsAccess).Get("/api/pos-import/batches/{id}", posImportHandler.Audit)
 
 		// Activity Log — admin/manager. Staff runs the operation but does not get
 		// to read (or prune) the audit trail of who did what.

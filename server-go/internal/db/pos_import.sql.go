@@ -11,6 +11,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const claimPOSImportBatch = `-- name: ClaimPOSImportBatch :one
+UPDATE pos_import_batches
+SET submitted = $1, confirmed_by = $2, confirmed_at = NOW()
+WHERE id = $3 AND confirmed_at IS NULL
+RETURNING id
+`
+
+type ClaimPOSImportBatchParams struct {
+	Submitted   []byte      `json:"submitted"`
+	ConfirmedBy pgtype.UUID `json:"confirmed_by"`
+	ID          pgtype.UUID `json:"id"`
+}
+
+// Confirms a batch exactly once. Run inside the confirm transaction: the row
+// lock serialises a double submit, and the loser gets no row back.
+func (q *Queries) ClaimPOSImportBatch(ctx context.Context, arg *ClaimPOSImportBatchParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, claimPOSImportBatch, arg.Submitted, arg.ConfirmedBy, arg.ID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const deletePOSImport = `-- name: DeletePOSImport :exec
 DELETE FROM pos_imports WHERE id = $1
 `
@@ -29,14 +51,72 @@ func (q *Queries) DeletePOSImportLines(ctx context.Context, importID pgtype.UUID
 	return err
 }
 
+const deleteStalePOSImportBatches = `-- name: DeleteStalePOSImportBatches :exec
+DELETE FROM pos_import_batches
+WHERE confirmed_at IS NULL AND parsed_at < NOW() - INTERVAL '7 days'
+`
+
+// Parses that were never confirmed: the operator abandoned the screen.
+func (q *Queries) DeleteStalePOSImportBatches(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteStalePOSImportBatches)
+	return err
+}
+
+const getPOSImportBatch = `-- name: GetPOSImportBatch :one
+SELECT b.id, b.filename, b.parsed, b.parsed_at, b.submitted, b.confirmed_at,
+       COALESCE(pu.username, '')::text AS parsed_by_name,
+       COALESCE(cu.username, '')::text AS confirmed_by_name
+FROM pos_import_batches b
+LEFT JOIN users pu ON pu.id = b.parsed_by
+LEFT JOIN users cu ON cu.id = b.confirmed_by
+WHERE b.id = $1
+`
+
+type GetPOSImportBatchRow struct {
+	ID              pgtype.UUID        `json:"id"`
+	Filename        string             `json:"filename"`
+	Parsed          []byte             `json:"parsed"`
+	ParsedAt        pgtype.Timestamptz `json:"parsed_at"`
+	Submitted       []byte             `json:"submitted"`
+	ConfirmedAt     pgtype.Timestamptz `json:"confirmed_at"`
+	ParsedByName    string             `json:"parsed_by_name"`
+	ConfirmedByName string             `json:"confirmed_by_name"`
+}
+
+func (q *Queries) GetPOSImportBatch(ctx context.Context, id pgtype.UUID) (*GetPOSImportBatchRow, error) {
+	row := q.db.QueryRow(ctx, getPOSImportBatch, id)
+	var i GetPOSImportBatchRow
+	err := row.Scan(
+		&i.ID,
+		&i.Filename,
+		&i.Parsed,
+		&i.ParsedAt,
+		&i.Submitted,
+		&i.ConfirmedAt,
+		&i.ParsedByName,
+		&i.ConfirmedByName,
+	)
+	return &i, err
+}
+
 const getPOSImportByID = `-- name: GetPOSImportByID :one
 SELECT id, description, date, source_file, total_amount, created_by, created_at
 FROM pos_imports WHERE id = $1
 `
 
-func (q *Queries) GetPOSImportByID(ctx context.Context, id pgtype.UUID) (*PosImport, error) {
+type GetPOSImportByIDRow struct {
+	ID          pgtype.UUID        `json:"id"`
+	Description pgtype.Text        `json:"description"`
+	Date        pgtype.Date        `json:"date"`
+	SourceFile  pgtype.Text        `json:"source_file"`
+	TotalAmount int64              `json:"total_amount"`
+	CreatedBy   pgtype.UUID        `json:"created_by"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetPOSImportByID(ctx context.Context, id pgtype.UUID) (*GetPOSImportByIDRow, error) {
 	row := q.db.QueryRow(ctx, getPOSImportByID, id)
-	var i PosImport
+	var i GetPOSImportByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.Description,
@@ -128,8 +208,8 @@ func (q *Queries) GetPOSImportLinesForReversal(ctx context.Context, importID pgt
 }
 
 const insertPOSImport = `-- name: InsertPOSImport :one
-INSERT INTO pos_imports (description, date, source_file, total_amount, created_by)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO pos_imports (description, date, source_file, total_amount, created_by, batch_id)
+VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING id, created_at
 `
 
@@ -139,6 +219,7 @@ type InsertPOSImportParams struct {
 	SourceFile  pgtype.Text `json:"source_file"`
 	TotalAmount int64       `json:"total_amount"`
 	CreatedBy   pgtype.UUID `json:"created_by"`
+	BatchID     pgtype.UUID `json:"batch_id"`
 }
 
 type InsertPOSImportRow struct {
@@ -153,10 +234,30 @@ func (q *Queries) InsertPOSImport(ctx context.Context, arg *InsertPOSImportParam
 		arg.SourceFile,
 		arg.TotalAmount,
 		arg.CreatedBy,
+		arg.BatchID,
 	)
 	var i InsertPOSImportRow
 	err := row.Scan(&i.ID, &i.CreatedAt)
 	return &i, err
+}
+
+const insertPOSImportBatch = `-- name: InsertPOSImportBatch :one
+INSERT INTO pos_import_batches (filename, parsed, parsed_by)
+VALUES ($1, $2, $3)
+RETURNING id
+`
+
+type InsertPOSImportBatchParams struct {
+	Filename string      `json:"filename"`
+	Parsed   []byte      `json:"parsed"`
+	ParsedBy pgtype.UUID `json:"parsed_by"`
+}
+
+func (q *Queries) InsertPOSImportBatch(ctx context.Context, arg *InsertPOSImportBatchParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertPOSImportBatch, arg.Filename, arg.Parsed, arg.ParsedBy)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertPOSImportLine = `-- name: InsertPOSImportLine :exec
@@ -230,9 +331,42 @@ func (q *Queries) ListAllPOSImportLines(ctx context.Context) ([]*ListAllPOSImpor
 	return items, nil
 }
 
+const listPOSImportBatchesByIDs = `-- name: ListPOSImportBatchesByIDs :many
+SELECT id, parsed, submitted
+FROM pos_import_batches
+WHERE id = ANY($1::uuid[])
+`
+
+type ListPOSImportBatchesByIDsRow struct {
+	ID        pgtype.UUID `json:"id"`
+	Parsed    []byte      `json:"parsed"`
+	Submitted []byte      `json:"submitted"`
+}
+
+func (q *Queries) ListPOSImportBatchesByIDs(ctx context.Context, ids []pgtype.UUID) ([]*ListPOSImportBatchesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listPOSImportBatchesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListPOSImportBatchesByIDsRow
+	for rows.Next() {
+		var i ListPOSImportBatchesByIDsRow
+		if err := rows.Scan(&i.ID, &i.Parsed, &i.Submitted); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPOSImports = `-- name: ListPOSImports :many
 SELECT
     pi.id, pi.description, pi.date, pi.source_file, pi.total_amount, pi.created_at,
+    pi.batch_id,
     u.username AS created_by_name
 FROM pos_imports pi
 LEFT JOIN users u ON u.id = pi.created_by
@@ -253,6 +387,7 @@ type ListPOSImportsRow struct {
 	SourceFile    pgtype.Text        `json:"source_file"`
 	TotalAmount   int64              `json:"total_amount"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	BatchID       pgtype.UUID        `json:"batch_id"`
 	CreatedByName pgtype.Text        `json:"created_by_name"`
 }
 
@@ -272,7 +407,47 @@ func (q *Queries) ListPOSImports(ctx context.Context, arg *ListPOSImportsParams)
 			&i.SourceFile,
 			&i.TotalAmount,
 			&i.CreatedAt,
+			&i.BatchID,
 			&i.CreatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPOSImportsInBatch = `-- name: ListPOSImportsInBatch :many
+SELECT id, date, description, total_amount
+FROM pos_imports
+WHERE batch_id = $1
+ORDER BY date
+`
+
+type ListPOSImportsInBatchRow struct {
+	ID          pgtype.UUID `json:"id"`
+	Date        pgtype.Date `json:"date"`
+	Description pgtype.Text `json:"description"`
+	TotalAmount int64       `json:"total_amount"`
+}
+
+func (q *Queries) ListPOSImportsInBatch(ctx context.Context, batchID pgtype.UUID) ([]*ListPOSImportsInBatchRow, error) {
+	rows, err := q.db.Query(ctx, listPOSImportsInBatch, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListPOSImportsInBatchRow
+	for rows.Next() {
+		var i ListPOSImportsInBatchRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Date,
+			&i.Description,
+			&i.TotalAmount,
 		); err != nil {
 			return nil, err
 		}

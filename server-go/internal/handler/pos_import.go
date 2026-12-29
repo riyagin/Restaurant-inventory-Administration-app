@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,7 +48,36 @@ func (h *POSImportHandler) Parse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	respondJSON(w, http.StatusOK, result)
+	// Keep what the file said, server-side, for the audit (see migration 098).
+	// The confirm must name this batch: it is the "original" side of the
+	// comparison, and taking it from the client would let it be edited along
+	// with the figures it audits. The file itself is not kept.
+	ctx := r.Context()
+	parsed, err := json.Marshal(result.AuditSnapshot())
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan hasil baca file")
+		return
+	}
+	_ = h.queries.DeleteStalePOSImportBatches(ctx)
+	batchID, err := h.queries.InsertPOSImportBatch(ctx, &db.InsertPOSImportBatchParams{
+		Filename: result.Filename,
+		Parsed:   parsed,
+		ParsedBy: optionalUser(middleware.UserIDFromCtx(ctx)),
+	})
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan hasil baca file")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, struct {
+		*service.POSParseResult
+		BatchID pgtype.UUID `json:"batch_id"`
+	}{result, batchID})
+}
+
+// optionalUser maps the zero UUID (no authenticated user) to NULL.
+func optionalUser(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: id != uuid.Nil}
 }
 
 // confirmMapping is one line in a confirm request (revenue / cash / discount / expense).
@@ -72,6 +103,10 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Imports  []confirmEntry `json:"imports"`
 		Filename string         `json:"filename"`
+		// BatchID names the parse this confirm belongs to (POST /parse returns
+		// it). Required: it is what the audit compares the saved figures with.
+		BatchID     string                       `json:"batch_id"`
+		Commissions []service.POSCommissionInput `json:"commissions"`
 	}
 	if err := parseBody(r, &body); err != nil {
 		respondError(w, http.StatusBadRequest, "format permintaan tidak valid")
@@ -116,6 +151,76 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The parse this confirm belongs to, and the audit of what was changed.
+	batchUUID, err := parseUUID(body.BatchID)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "data hasil baca file tidak ditemukan — unggah ulang file POS")
+		return
+	}
+	batchID := pgtype.UUID{Bytes: batchUUID, Valid: true}
+	batch, err := h.queries.GetPOSImportBatch(ctx, batchID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusBadRequest, "data hasil baca file tidak ditemukan — unggah ulang file POS")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "gagal mengambil data hasil baca file")
+		return
+	}
+	if batch.ConfirmedAt.Valid {
+		respondError(w, http.StatusConflict, "file ini sudah dikonfirmasi — unggah ulang file untuk mengimpor lagi")
+		return
+	}
+	var parsed service.POSAuditParsed
+	if err := json.Unmarshal(batch.Parsed, &parsed); err != nil {
+		respondError(w, http.StatusInternalServerError, "data hasil baca file rusak — unggah ulang file POS")
+		return
+	}
+	filePayments := map[string]bool{}
+	for _, p := range parsed.Payments {
+		filePayments[p.Name] = true
+	}
+	for _, c := range body.Commissions {
+		if !filePayments[c.PaymentLabel] {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf(`metode bayar komisi "%s" tidak ada di file`, c.PaymentLabel))
+			return
+		}
+		if c.PosAmount <= 0 || c.RealAmount < 0 {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf(`jumlah komisi tidak valid untuk "%s"`, c.PaymentLabel))
+			return
+		}
+	}
+	toAudit := func(ms []confirmMapping) []service.POSAuditLine {
+		out := make([]service.POSAuditLine, len(ms))
+		for i, m := range ms {
+			out[i] = service.POSAuditLine{Label: m.Label, AccountID: m.AccountID, Amount: m.Amount}
+		}
+		return out
+	}
+	var dates []string
+	var rev, cash, disc, exp [][]service.POSAuditLine
+	for _, e := range body.Imports {
+		dates = append(dates, e.Date)
+		rev = append(rev, toAudit(e.RevenueMappings))
+		cash = append(cash, toAudit(e.CashMappings))
+		disc = append(disc, toAudit(e.DiscountMappings))
+		exp = append(exp, toAudit(e.ExpenseMappings))
+	}
+	submitted := service.SummarizePOSSubmission(dates, rev, cash, disc, exp, body.Commissions)
+	submittedJSON, err := json.Marshal(submitted)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyiapkan data audit")
+		return
+	}
+	audit := service.ComparePOSImport(parsed, submitted)
+	auditNote := "sesuai file"
+	if audit.EditedCount > 0 {
+		auditNote = fmt.Sprintf("%d angka diubah manual", audit.EditedCount)
+	}
+	if n := len(body.Commissions); n > 0 {
+		auditNote += fmt.Sprintf(", %d komisi platform", n)
+	}
+
 	type savedImport struct {
 		ID          pgtype.UUID        `json:"id"`
 		Description pgtype.Text        `json:"description"`
@@ -127,7 +232,7 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 	var savedImports []savedImport
 
-	for _, entry := range body.Imports {
+	for i, entry := range body.Imports {
 		saleDate, err := time.Parse("2006-01-02", entry.Date)
 		if err != nil {
 			respondError(w, http.StatusBadRequest, fmt.Sprintf("format tanggal tidak valid: %s", entry.Date))
@@ -235,12 +340,31 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 				service.Dr(suspense.ID.Bytes, -net).WithMemo("pembulatan impor POS"))
 		}
 
+		// Claim the batch with the first date's transaction, so a failed first
+		// date leaves it unconfirmed and a double submit gets no row back.
+		if i == 0 {
+			if _, err := qtx.ClaimPOSImportBatch(ctx, &db.ClaimPOSImportBatchParams{
+				Submitted:   submittedJSON,
+				ConfirmedBy: optionalUser(userID),
+				ID:          batchID,
+			}); err != nil {
+				tx.Rollback(ctx)
+				if errors.Is(err, pgx.ErrNoRows) {
+					respondError(w, http.StatusConflict, "file ini sudah dikonfirmasi — unggah ulang file untuk mengimpor lagi")
+					return
+				}
+				respondError(w, http.StatusInternalServerError, "gagal menyimpan data audit")
+				return
+			}
+		}
+
 		imp, err := qtx.InsertPOSImport(ctx, &db.InsertPOSImportParams{
 			Description: pgtype.Text{String: description, Valid: true},
 			Date:        pgtype.Date{Time: saleDate, Valid: true},
 			SourceFile:  pgtype.Text{String: body.Filename, Valid: body.Filename != ""},
 			TotalAmount: totalRevenue,
 			CreatedBy:   pgtype.UUID{Bytes: userID, Valid: userID.String() != "00000000-0000-0000-0000-000000000000"},
+			BatchID:     batchID,
 		})
 		if err != nil {
 			tx.Rollback(ctx)
@@ -306,7 +430,7 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 			Action:      "CREATE",
 			EntityType:  "POSImport",
 			EntityID:    imp.ID.Bytes,
-			Description: fmt.Sprintf("POS Import %s: %d (%d kategori, %d metode bayar)", entry.Date, totalRevenue, len(entry.RevenueMappings), len(entry.CashMappings)),
+			Description: fmt.Sprintf("POS Import %s: %d (%d kategori, %d metode bayar) — %s", entry.Date, totalRevenue, len(entry.RevenueMappings), len(entry.CashMappings), auditNote),
 		})
 
 		savedImports = append(savedImports, savedImport{
@@ -373,9 +497,37 @@ func (h *POSImportHandler) List(w http.ResponseWriter, r *http.Request) {
 		linesByImport[l.ImportID] = append(linesByImport[l.ImportID], l)
 	}
 
+	// Audit summary per uploaded file: how many figures were changed by hand.
+	// Imports from before migration 098 have no batch and carry no summary.
+	var batchIDs []pgtype.UUID
+	seenBatch := map[pgtype.UUID]bool{}
+	for _, imp := range imports {
+		if imp.BatchID.Valid && !seenBatch[imp.BatchID] {
+			seenBatch[imp.BatchID] = true
+			batchIDs = append(batchIDs, imp.BatchID)
+		}
+	}
+	summaries := map[pgtype.UUID]*posAuditSummary{}
+	if len(batchIDs) > 0 {
+		batches, err := h.queries.ListPOSImportBatchesByIDs(ctx, batchIDs)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal mengambil data audit import")
+			return
+		}
+		for _, b := range batches {
+			if a, ok := comparePOSBatch(b.Parsed, b.Submitted); ok {
+				summaries[b.ID] = &posAuditSummary{
+					EditedCount:     a.EditedCount,
+					CommissionCount: len(a.Commissions),
+				}
+			}
+		}
+	}
+
 	type importWithLines struct {
 		*db.ListPOSImportsRow
 		Lines []*db.ListAllPOSImportLinesRow `json:"lines"`
+		Audit *posAuditSummary               `json:"audit"`
 	}
 
 	result := make([]importWithLines, len(imports))
@@ -384,7 +536,7 @@ func (h *POSImportHandler) List(w http.ResponseWriter, r *http.Request) {
 		if lns == nil {
 			lns = []*db.ListAllPOSImportLinesRow{}
 		}
-		result[i] = importWithLines{imp, lns}
+		result[i] = importWithLines{imp, lns, summaries[imp.BatchID]}
 	}
 
 	respondJSON(w, http.StatusOK, result)
@@ -515,4 +667,99 @@ func (h *POSImportHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	})
 
 	respondJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// posAuditSummary is the history list's one-glance audit of an import.
+type posAuditSummary struct {
+	EditedCount     int `json:"edited_count"`
+	CommissionCount int `json:"commission_count"`
+}
+
+// comparePOSBatch decodes a confirmed batch and compares it. ok is false for a
+// batch that was never confirmed or whose JSON cannot be read.
+func comparePOSBatch(parsedJSON, submittedJSON []byte) (service.POSAudit, bool) {
+	if len(submittedJSON) == 0 {
+		return service.POSAudit{}, false
+	}
+	var p service.POSAuditParsed
+	var s service.POSAuditSubmitted
+	if json.Unmarshal(parsedJSON, &p) != nil || json.Unmarshal(submittedJSON, &s) != nil {
+		return service.POSAudit{}, false
+	}
+	return service.ComparePOSImport(p, s), true
+}
+
+// Audit — GET /api/pos-import/batches/{id}
+// What the POS file said next to what was saved, line by line, with the
+// platform commission inputs. Works after the imports have been deleted: the
+// batch keeps its own copy of what was confirmed.
+func (h *POSImportHandler) Audit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "ID tidak valid")
+		return
+	}
+	batchID := pgtype.UUID{Bytes: id, Valid: true}
+	b, err := h.queries.GetPOSImportBatch(ctx, batchID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusNotFound, "data audit tidak ditemukan")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "gagal mengambil data audit")
+		return
+	}
+	audit, ok := comparePOSBatch(b.Parsed, b.Submitted)
+	if !ok {
+		respondError(w, http.StatusNotFound, "import ini belum dikonfirmasi")
+		return
+	}
+
+	imports, err := h.queries.ListPOSImportsInBatch(ctx, batchID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal mengambil data import")
+		return
+	}
+	if imports == nil {
+		imports = []*db.ListPOSImportsInBatchRow{}
+	}
+
+	accounts, err := h.queries.ListAccounts(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal mengambil akun")
+		return
+	}
+	names := map[string]string{}
+	for _, a := range accounts {
+		label := a.Name
+		if a.AccountNumber.Valid {
+			label = fmt.Sprintf("%d · %s", a.AccountNumber.Int32, a.Name)
+		}
+		names[uuid.UUID(a.ID.Bytes).String()] = label
+	}
+	type row struct {
+		service.POSAuditRow
+		AccountName string `json:"account_name"`
+	}
+	rows := make([]row, len(audit.Rows))
+	for i, r := range audit.Rows {
+		rows[i] = row{r, names[r.AccountID]}
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"batch_id":          b.ID,
+		"filename":          b.Filename,
+		"parsed_at":         b.ParsedAt,
+		"parsed_by_name":    b.ParsedByName,
+		"confirmed_at":      b.ConfirmedAt,
+		"confirmed_by_name": b.ConfirmedByName,
+		"file_dates":        audit.FileDates,
+		"saved_dates":       audit.SavedDates,
+		"date_changed":      audit.DateChanged,
+		"edited_count":      audit.EditedCount,
+		"rows":              rows,
+		"commissions":       audit.Commissions,
+		"imports":           imports,
+	})
 }
