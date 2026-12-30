@@ -133,7 +133,7 @@ SELECT
     e.phone, e.email, e.address, e.national_id,
     e.bank_name, e.bank_account_number, e.bank_account_holder,
     e.photo_path, e.user_id, e.status,
-    e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date,
+    e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date, e.probation_end_date,
     e.created_at, e.updated_at,
     (e.face_embedding IS NOT NULL)::bool AS has_face, e.face_enrolled_at
 FROM employees e
@@ -170,6 +170,7 @@ type GetEmployeeByIDRow struct {
 	ContractEndDate   pgtype.Date        `json:"contract_end_date"`
 	PermanentSince    pgtype.Date        `json:"permanent_since"`
 	ResignDate        pgtype.Date        `json:"resign_date"`
+	ProbationEndDate  pgtype.Date        `json:"probation_end_date"`
 	CreatedAt         pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
 	HasFace           bool               `json:"has_face"`
@@ -206,6 +207,7 @@ func (q *Queries) GetEmployeeByID(ctx context.Context, id pgtype.UUID) (*GetEmpl
 		&i.ContractEndDate,
 		&i.PermanentSince,
 		&i.ResignDate,
+		&i.ProbationEndDate,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.HasFace,

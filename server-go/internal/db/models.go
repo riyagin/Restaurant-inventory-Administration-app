@@ -378,6 +378,7 @@ type Employee struct {
 	FaceEnrolledAt       pgtype.Timestamptz `json:"face_enrolled_at"`
 	DivisionID           pgtype.UUID        `json:"division_id"`
 	IsDeliveryStaff      bool               `json:"is_delivery_staff"`
+	ProbationEndDate     pgtype.Date        `json:"probation_end_date"`
 }
 
 type EmployeeDocument struct {
@@ -804,6 +805,7 @@ type PayrollLine struct {
 	PublicHolidayRate       int64              `json:"public_holiday_rate"`
 	AlphaUnpaidDays         int32              `json:"alpha_unpaid_days"`
 	AlphaDeduction          int64              `json:"alpha_deduction"`
+	ProbationDays           int32              `json:"probation_days"`
 }
 
 type PayrollLineComponent struct {
@@ -996,6 +998,23 @@ type PositionWageTemplateComponent struct {
 	PositionID      pgtype.UUID `json:"position_id"`
 	WageComponentID pgtype.UUID `json:"wage_component_id"`
 	Amount          int64       `json:"amount"`
+}
+
+type ProbationDailyPayment struct {
+	ID             pgtype.UUID        `json:"id"`
+	EmployeeID     pgtype.UUID        `json:"employee_id"`
+	BranchID       pgtype.UUID        `json:"branch_id"`
+	PayDate        pgtype.Date        `json:"pay_date"`
+	Amount         int64              `json:"amount"`
+	DailyRate      int64              `json:"daily_rate"`
+	Note           string             `json:"note"`
+	Status         string             `json:"status"`
+	JournalEntryID pgtype.UUID        `json:"journal_entry_id"`
+	PaidBy         pgtype.UUID        `json:"paid_by"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	CancelledBy    pgtype.UUID        `json:"cancelled_by"`
+	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
+	CancelReason   string             `json:"cancel_reason"`
 }
 
 type Production struct {

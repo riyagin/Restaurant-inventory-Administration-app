@@ -713,6 +713,12 @@ export const getEmployeeLeaveRequests = (id) => api.get(`/hr/employees/${id}/lea
 export const getWelfareFundEmployee  = (id) => api.get(`/hr/welfare-fund/employees/${id}`);
 export const payoutWelfareFund       = (id, data) => api.post(`/hr/welfare-fund/employees/${id}/payout`, data);
 
+// Masa percobaan: tracking + daily cash pay (migration 099).
+export const getProbationTracking    = (params) => api.get('/hr/probation', { params });
+export const getProbationPayments    = (params) => api.get('/hr/probation/payments', { params });
+export const createProbationPayment  = (data) => api.post('/hr/probation/payments', data);
+export const cancelProbationPayment  = (id, reason) => api.post(`/hr/probation/payments/${id}/cancel`, { reason });
+
 // ── HR: Kasbon (Cash Advance) ───────────────────────────────────────────────
 export const getKasbons      = (params) => api.get('/hr/kasbons', { params });
 export const getKasbon       = (id) => api.get(`/hr/kasbons/${id}`);

@@ -55,6 +55,7 @@ import DailyReport from './pages/DailyReport';
 import VendorHistory from './pages/VendorHistory';
 import Profile from './pages/Profile';
 import Employees from './pages/hr/Employees';
+import ProbationTracking from './pages/hr/ProbationTracking';
 import EmployeeForm from './pages/hr/EmployeeForm';
 import EmployeeDetail from './pages/hr/EmployeeDetail';
 import Positions from './pages/hr/Positions';
@@ -225,6 +226,7 @@ const sub = (label, links) => ({ section: label, links });
 const HR_GROUPS = [
   { label: 'Karyawan', links: [
     ['/hr/employees', 'Data Karyawan'],
+    ['/hr/probation', 'Masa Percobaan'],
     ['/hr/onboarding', 'Onboarding Karyawan'],
     ['/hr/documents', 'Dokumen HR'],
     ['/hr/manpower', 'Rencana Tenaga Kerja'],
@@ -600,6 +602,7 @@ export default function App() {
                 <Route path="/hr/onboarding" element={<RequireHR><OnboardingWizard /></RequireHR>} />
                 <Route path="/hr/documents" element={<RequireHR><DocumentGenerator /></RequireHR>} />
                 <Route path="/hr/employees" element={<Employees />} />
+                <Route path="/hr/probation" element={<RequireHR><ProbationTracking /></RequireHR>} />
                 <Route path="/hr/employees/new" element={<RequireHR><EmployeeForm /></RequireHR>} />
                 <Route path="/hr/employees/:id" element={<EmployeeDetail />} />
                 <Route path="/hr/employees/:id/edit" element={<RequireHR><EmployeeForm /></RequireHR>} />

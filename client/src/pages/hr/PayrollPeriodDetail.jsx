@@ -380,7 +380,14 @@ export default function PayrollPeriodDetail() {
                 </td>
                 <td style={{ padding: 10 }}>{l.position_name || '-'}</td>
                 <td style={{ padding: 10 }}>{l.branch_name || '-'}</td>
-                <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(l.base_salary)}</td>
+                <td style={{ padding: 10, textAlign: 'right' }}>
+                  {fmtIDR(l.base_salary)}
+                  {l.probation_days > 0 && (
+                    <div style={{ fontSize: '0.72rem', color: '#b26a00' }} title="Hari masa percobaan dibayar harian tunai, tidak lewat gaji pokok">
+                      − {l.probation_days} hari percobaan
+                    </div>
+                  )}
+                </td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(l.allowance_total)}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(l.bonus_total)}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount) + numVal(l.public_holiday_amount))}</td>

@@ -30,6 +30,55 @@ const STATUS_STYLES = {
   resigned: { label: 'Resign',   bg: '#f3e8ff', color: '#7b2cbf' },
 };
 
+// Row tint per employment type, so the list reads at a glance: tetap stays
+// plain, kontrak is blue, masa percobaan amber (paid daily). The left edge
+// carries the colour too, which survives the hover background.
+const TYPE_ROWS = {
+  permanent: { label: 'Tetap',          bg: undefined, edge: '#c3c8d2', chip: '#ffffff' },
+  contract:  { label: 'Kontrak',        bg: '#f2f7ff', edge: '#1967d2', chip: '#e8f0fe' },
+  probation: { label: 'Masa Percobaan', bg: '#fff8eb', edge: '#e0a100', chip: '#fff4e0' },
+};
+
+function rowStyle(type) {
+  const t = TYPE_ROWS[type] || TYPE_ROWS.permanent;
+  return { cursor: 'pointer', background: t.bg, boxShadow: `inset 4px 0 0 ${t.edge}` };
+}
+
+// Legend that doubles as a quick filter on employment type.
+function TypeLegend({ value, onChange }) {
+  const chip = (key, label, t) => {
+    const active = value === key;
+    return (
+      <button
+        key={key || 'all'}
+        type="button"
+        onClick={() => onChange(active ? '' : key)}
+        title={active ? 'Klik lagi untuk menampilkan semua tipe' : `Tampilkan hanya ${label}`}
+        style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6, padding: '0.25rem 0.65rem',
+          borderRadius: 999, fontSize: '0.8rem', cursor: 'pointer',
+          border: `1px solid ${active ? (t?.edge || '#1967d2') : '#dfe3ea'}`,
+          background: active ? (t?.chip || '#e8f0fe') : '#fff',
+          fontWeight: active ? 600 : 400,
+        }}
+      >
+        {t && <span style={{ width: 10, height: 10, borderRadius: 2, background: t.edge }} />}
+        {label}
+      </button>
+    );
+  };
+  return (
+    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.75rem' }}>
+      <span style={{ fontSize: '0.8rem', color: '#8a93a6', marginRight: 4 }}>Tipe:</span>
+      {chip('', 'Semua', null)}
+      {Object.entries(TYPE_ROWS).map(([k, t]) => chip(k, t.label, t))}
+      {value === 'probation' && (
+        <Link to="/hr/probation" style={{ fontSize: '0.8rem', marginLeft: 8 }}>Buka pelacakan masa percobaan →</Link>
+      )}
+    </div>
+  );
+}
+
 // Indicators below tag only the exception; the normal state (active, face
 // enrolled, permanent) stays blank so the odd rows stand out.
 function StatusBadge({ status }) {
@@ -50,7 +99,7 @@ function EmploymentBadge({ type, contractEnd }) {
     return (
       <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
         <span className="badge" style={{ background: ending ? '#fdece9' : '#fff4e0', color: ending ? '#c5221f' : '#b26a00' }}>
-          Percobaan{ending ? ' ⚠' : ''}
+          Percobaan · Harian{ending ? ' ⚠' : ''}
         </span>
         {contractEnd && (
           <span style={{ fontSize: '0.72rem', color: ending ? '#c5221f' : '#8a93a6' }}>
@@ -260,6 +309,7 @@ export default function Employees() {
       </div>
 
       <div className="card">
+        <TypeLegend value={employmentType} onChange={(v) => { setPage(1); setEmploymentType(v); }} />
         <table>
           <thead>
             <tr>
@@ -281,7 +331,7 @@ export default function Employees() {
             ) : rows.length === 0 ? (
               <tr><td colSpan={10} style={{ textAlign: 'center', color: '#999', padding: '2rem' }}>Belum ada karyawan</td></tr>
             ) : rows.map(e => (
-              <tr key={e.id} style={{ cursor: 'pointer' }} onClick={() => navigate(`/hr/employees/${e.id}`)}>
+              <tr key={e.id} style={rowStyle(e.employment_type)} onClick={() => navigate(`/hr/employees/${e.id}`)}>
                 <td>
                   <PersonAvatar name={e.full_name} facePhotoPath={e.face_photo_path} photoPath={e.photo_path} size={36} />
                 </td>

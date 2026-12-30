@@ -40,7 +40,7 @@ SELECT
     e.phone, e.email, e.address, e.national_id,
     e.bank_name, e.bank_account_number, e.bank_account_holder,
     e.photo_path, e.user_id, e.status,
-    e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date,
+    e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date, e.probation_end_date,
     e.created_at, e.updated_at,
     (e.face_embedding IS NOT NULL)::bool AS has_face, e.face_enrolled_at
 FROM employees e

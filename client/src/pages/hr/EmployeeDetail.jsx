@@ -187,7 +187,13 @@ export default function EmployeeDetail() {
                 )}
                 <Field label="Tipe Kepegawaian" value={emp.employment_type === 'contract' ? 'Kontrak' : emp.employment_type === 'probation' ? 'Masa Percobaan' : 'Tetap'} />
                 {emp.employment_type === 'probation' && (
-                  <Field label="Akhir Masa Percobaan" value={fmtDate(emp.contract_end_date)} />
+                  <>
+                    <Field label="Akhir Masa Percobaan" value={fmtDate(emp.contract_end_date)} />
+                    <Field label="Pembayaran" value={<Link to="/hr/probation">Harian, tunai — lihat Masa Percobaan</Link>} />
+                  </>
+                )}
+                {emp.employment_type !== 'probation' && emp.probation_end_date && (
+                  <Field label="Selesai Masa Percobaan" value={fmtDate(emp.probation_end_date)} />
                 )}
                 {emp.employment_type === 'contract' && (
                   <Field label="Berakhir Kontrak" value={fmtDate(emp.contract_end_date)} />

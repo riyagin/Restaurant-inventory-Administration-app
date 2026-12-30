@@ -444,16 +444,26 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			kasbonDeduction += ins.Amount
 		}
 
+		// Masa percobaan is paid in cash per day (service/probation.go): the
+		// base salary covers only the period days after probation, and the
+		// attendance-based cuts only look at those days.
+		pw, err := ProbationWindowForPeriod(ctx, qtx, emp.ID, start, end)
+		if err != nil {
+			return nil, err
+		}
+		baseSalary := ProratedBaseSalary(ws.BaseSalary, pw)
+		cutFrom := pw.PaidFrom
+
 		// Leave that costs pay: unpaid leave (Saturday/Sunday 2× daily rate) and
 		// sick leave without a doctor's note (1× daily rate).
-		unpaidDays, unpaidDeduction, err := LeavePayCut(ctx, qtx, emp.ID, start, end, ws.DailyRate)
+		unpaidDays, unpaidDeduction, err := LeavePayCut(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate)
 		if err != nil {
 			return nil, err
 		}
 		// Alpha the leave allowance could not cover (service/alpha.go). Folded
 		// into the unpaid-leave figures so every net-pay formula already counts
 		// it; the Alpha share is recorded separately below for the payslip.
-		alphaDays, alphaDeduction, err := AlphaPayCut(ctx, qtx, emp.ID, start, end, ws.DailyRate)
+		alphaDays, alphaDeduction, err := AlphaPayCut(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate)
 		if err != nil {
 			return nil, err
 		}
@@ -462,19 +472,19 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 
 		// Half-day corrections: deduct pay for the lost working hours (arrival past
 		// the max late threshold), reclassified manually on the corrections page.
-		halfDayHours, halfDayDeduction, err := HalfDayDeductionForPeriod(ctx, qtx, emp.ID, start, end, hourlyRate)
+		halfDayHours, halfDayDeduction, err := HalfDayDeductionForPeriod(ctx, qtx, emp.ID, cutFrom, end, hourlyRate)
 		if err != nil {
 			return nil, err
 		}
 
 		// Late arrival / early departure: the pay for the minutes not worked.
-		cut, err := AttendanceCutsForPeriod(ctx, qtx, emp.ID, start, end, ws.DailyRate, sched)
+		cut, err := AttendanceCutsForPeriod(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate, sched)
 		if err != nil {
 			return nil, err
 		}
 
 		calc := CalcLine(CalcLineInput{
-			BaseSalary:              ws.BaseSalary,
+			BaseSalary:              baseSalary,
 			DailyRate:               ws.DailyRate,
 			OvertimeDays:            0, // entered manually during review (no day-based attendance signal)
 			OvertimeHours:           overtimeHours,
@@ -492,11 +502,18 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			AttendanceCutDeduction:  cut.Amount,
 		})
 
+		// Wholly on probation with nothing else to pay or recover: every day
+		// was already settled in cash, so a line of zeros would only clutter
+		// the period (and must not try to deduct a kasbon from nothing).
+		if pw.Full() && calc.GrossPay == 0 && kasbonDeduction == 0 && deductionTotal == 0 {
+			continue
+		}
+
 		line, err := qtx.CreatePayrollLine(ctx, &db.CreatePayrollLineParams{
 			PayrollPeriodID:         period.ID,
 			EmployeeID:              emp.ID,
 			WageStructureID:         ws.ID,
-			BaseSalary:              ws.BaseSalary,
+			BaseSalary:              baseSalary,
 			DailyRate:               ws.DailyRate,
 			OvertimeDays:            NumericFromFloat(0),
 			PublicHolidayDays:       NumericFromFloat(float64(holidayCount)),
@@ -527,6 +544,11 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 		}
 		if err := qtx.SetPayrollLineAlpha(ctx, &db.SetPayrollLineAlphaParams{
 			ID: line.ID, AlphaUnpaidDays: int32(alphaDays), AlphaDeduction: alphaDeduction,
+		}); err != nil {
+			return nil, err
+		}
+		if err := qtx.SetPayrollLineProbation(ctx, &db.SetPayrollLineProbationParams{
+			ID: line.ID, ProbationDays: int32(pw.ProbationDays),
 		}); err != nil {
 			return nil, err
 		}

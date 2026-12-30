@@ -116,7 +116,7 @@ VALUES (
     $22, $23,
     $24, $25
 )
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
 `
 
 type CreatePayrollLineParams struct {
@@ -213,6 +213,7 @@ func (q *Queries) CreatePayrollLine(ctx context.Context, arg *CreatePayrollLineP
 		&i.PublicHolidayRate,
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
+		&i.ProbationDays,
 	)
 	return &i, err
 }
@@ -423,7 +424,7 @@ func (q *Queries) GetBonusEligibleLines(ctx context.Context, arg *GetBonusEligib
 }
 
 const getPayrollLineByID = `-- name: GetPayrollLineByID :one
-SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction FROM payroll_lines
+SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days FROM payroll_lines
 WHERE id = $1
 `
 
@@ -466,12 +467,13 @@ func (q *Queries) GetPayrollLineByID(ctx context.Context, id pgtype.UUID) (*Payr
 		&i.PublicHolidayRate,
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
+		&i.ProbationDays,
 	)
 	return &i, err
 }
 
 const getPayrollLineByPeriodEmployee = `-- name: GetPayrollLineByPeriodEmployee :one
-SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction FROM payroll_lines
+SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days FROM payroll_lines
 WHERE payroll_period_id = $1 AND employee_id = $2
 `
 
@@ -519,6 +521,7 @@ func (q *Queries) GetPayrollLineByPeriodEmployee(ctx context.Context, arg *GetPa
 		&i.PublicHolidayRate,
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
+		&i.ProbationDays,
 	)
 	return &i, err
 }
@@ -1052,7 +1055,7 @@ SELECT
     l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note,
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
-    l.attendance_cut_minutes, l.attendance_cut_deduction,
+    l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name
@@ -1112,6 +1115,7 @@ type ListPayrollLinesForPeriodRow struct {
 	HalfDayDeduction        int64              `json:"half_day_deduction"`
 	AttendanceCutMinutes    int32              `json:"attendance_cut_minutes"`
 	AttendanceCutDeduction  int64              `json:"attendance_cut_deduction"`
+	ProbationDays           int32              `json:"probation_days"`
 	EmployeeName            string             `json:"employee_name"`
 	EmployeeCode            string             `json:"employee_code"`
 	PositionID              pgtype.UUID        `json:"position_id"`
@@ -1167,6 +1171,7 @@ func (q *Queries) ListPayrollLinesForPeriod(ctx context.Context, arg *ListPayrol
 			&i.HalfDayDeduction,
 			&i.AttendanceCutMinutes,
 			&i.AttendanceCutDeduction,
+			&i.ProbationDays,
 			&i.EmployeeName,
 			&i.EmployeeCode,
 			&i.PositionID,
@@ -1373,7 +1378,7 @@ const unreviewPayrollLine = `-- name: UnreviewPayrollLine :one
 UPDATE payroll_lines
 SET reviewed = false, reviewed_by = NULL, reviewed_at = NULL
 WHERE id = $1
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
 `
 
 func (q *Queries) UnreviewPayrollLine(ctx context.Context, id pgtype.UUID) (*PayrollLine, error) {
@@ -1415,6 +1420,7 @@ func (q *Queries) UnreviewPayrollLine(ctx context.Context, id pgtype.UUID) (*Pay
 		&i.PublicHolidayRate,
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
+		&i.ProbationDays,
 	)
 	return &i, err
 }
@@ -1443,7 +1449,7 @@ SET overtime_days = $1, public_holiday_days = $2,
     reviewed = true, reviewed_by = $8, reviewed_at = now(), review_note = $9,
     overtime_hours = $10, overtime_hourly_amount = $11, allowance_total = $12
 WHERE id = $13
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
 `
 
 type UpdatePayrollLineReviewParams struct {
@@ -1515,6 +1521,7 @@ func (q *Queries) UpdatePayrollLineReview(ctx context.Context, arg *UpdatePayrol
 		&i.PublicHolidayRate,
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
+		&i.ProbationDays,
 	)
 	return &i, err
 }

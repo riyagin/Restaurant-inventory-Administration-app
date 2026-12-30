@@ -128,6 +128,17 @@ func (h *HREmployeesHandler) TransitionToPermanent(w http.ResponseWriter, r *htt
 		respondError(w, http.StatusInternalServerError, "gagal mengubah status karyawan")
 		return
 	}
+	// Made tetap before the scheduled end: probation (paid daily in cash) stops
+	// the day before, so payroll pays the base salary from the effective date.
+	if emp.EmploymentType == service.EmploymentTypeProbation {
+		if err := h.queries.ClampProbationEnd(ctx, &db.ClampProbationEndParams{
+			ID:      pgID,
+			LastDay: pgtype.Date{Time: effDate.AddDate(0, 0, -1), Valid: true},
+		}); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal memperbarui akhir masa percobaan")
+			return
+		}
+	}
 
 	_ = service.LogActivity(ctx, h.queries, service.LogParams{
 		UserID:      middleware.UserIDFromCtx(ctx),

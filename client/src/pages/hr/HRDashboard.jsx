@@ -11,6 +11,7 @@ const groups = (approver) => [
     desc: 'Data induk dan berkas.',
     items: [
       { to: '/hr/employees', icon: '👥', label: 'Data Karyawan', desc: 'Daftar & profil karyawan' },
+      { to: '/hr/probation', icon: '⏳', label: 'Masa Percobaan', desc: 'Sisa waktu & upah harian' },
       { to: '/hr/onboarding', icon: '🚀', label: 'Onboarding', desc: 'Karyawan baru, langkah demi langkah' },
       { to: '/hr/documents', icon: '📄', label: 'Dokumen HR', desc: 'PKWT, PKWTT, SP, Paklaring' },
       { to: '/hr/manpower', icon: '🗺️', label: 'Rencana Tenaga Kerja', desc: 'Kebutuhan per cabang' },

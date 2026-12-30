@@ -257,6 +257,7 @@ func main() {
 	payslipHandler.SetUploadsDir(cfg.UploadsDir)
 	thrHandler := handler.NewThrHandler(pool, queries)
 	welfareFundHandler := handler.NewWelfareFundHandler(pool, queries)
+	probationHandler := handler.NewProbationHandler(pool, queries)
 	thrHandler.SetUploadsDir(cfg.UploadsDir)
 	hrDocumentsHandler := handler.NewHRDocumentsHandler(pool, queries)
 	hrDocumentsHandler.SetUploadsDir(cfg.UploadsDir)
@@ -825,6 +826,19 @@ func main() {
 		r.Group(func(r chi.Router) {
 			r.Use(appmiddleware.RequireManager)
 			r.Post("/api/hr/welfare-fund/employees/{id}/payout", welfareFundHandler.Payout)
+		})
+
+		// Masa percobaan (migration 099): tracking + daily cash pay. Paying is
+		// HR access; cancelling a payment (a reversal) is manager-only.
+		r.Group(func(r chi.Router) {
+			r.Use(appmiddleware.RequireHRAccess)
+			r.Get("/api/hr/probation", probationHandler.Tracking)
+			r.Get("/api/hr/probation/payments", probationHandler.ListPayments)
+			r.Post("/api/hr/probation/payments", probationHandler.CreatePayment)
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(appmiddleware.RequireManager)
+			r.Post("/api/hr/probation/payments/{id}/cancel", probationHandler.CancelPayment)
 		})
 
 		// HR Kasbon approval / rejection — manager only.

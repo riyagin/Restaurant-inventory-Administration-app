@@ -314,7 +314,7 @@ func hrNotifications(ctx context.Context, pool *pgxpool.Pool, today time.Time) (
 			Severity: SeverityWarn,
 			Title:    "Masa percobaan berakhir",
 			Detail:   fmt.Sprintf("%s perlu diputuskan status kepegawaiannya", plural(probation, "karyawan")),
-			Link:     "/hr/employees?employment_type=probation",
+			Link:     "/hr/probation",
 			Count:    probation,
 		})
 	}

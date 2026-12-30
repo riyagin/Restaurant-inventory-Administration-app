@@ -102,7 +102,7 @@ SELECT
     l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note,
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
-    l.attendance_cut_minutes, l.attendance_cut_deduction,
+    l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name

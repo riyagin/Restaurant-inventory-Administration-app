@@ -247,13 +247,17 @@ export default function EmployeeForm() {
               >
                 <option value="permanent">Tetap</option>
                 <option value="contract">Kontrak</option>
-                <option value="probation">Masa Percobaan (1 bulan)</option>
+                <option value="probation">Masa Percobaan (1 bulan, dibayar harian)</option>
               </select>
             </div>
             {form.employment_type === 'probation' && (
               <div className="form-group">
                 <label>Akhir Masa Percobaan</label>
                 <input type="text" readOnly value={probationEndLabel(form.join_date)} style={{ background: '#f6f7fa' }} />
+                <small style={{ color: '#8a93a6' }}>
+                  Selama masa percobaan upah dibayar tunai per hari (halaman Masa Percobaan), bukan lewat penggajian.
+                  Isi upah harian di struktur gaji.
+                </small>
               </div>
             )}
             {form.employment_type === 'contract' && (

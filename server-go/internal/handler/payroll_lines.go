@@ -590,30 +590,40 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		kasbonDeduction += ins.Amount
 	}
 
-	unpaidDays, unpaidDeduction, err := service.LeavePayCut(ctx, qtx, empID, start, end, ws.DailyRate)
+		// Masa percobaan is paid in cash per day (service/probation.go): the
+		// base salary covers only the period days after probation, and the
+		// attendance-based cuts only look at those days.
+		pw, err := service.ProbationWindowForPeriod(ctx, qtx, empID, start, end)
+		if err != nil {
+			return err
+		}
+		baseSalary := service.ProratedBaseSalary(ws.BaseSalary, pw)
+		cutFrom := pw.PaidFrom
+
+	unpaidDays, unpaidDeduction, err := service.LeavePayCut(ctx, qtx, empID, cutFrom, end, ws.DailyRate)
 	if err != nil {
 		return err
 	}
 	// Uncovered Alpha joins the unpaid-leave figures, as in service.GenerateLines.
-	alphaDays, alphaDeduction, err := service.AlphaPayCut(ctx, qtx, empID, start, end, ws.DailyRate)
+	alphaDays, alphaDeduction, err := service.AlphaPayCut(ctx, qtx, empID, cutFrom, end, ws.DailyRate)
 	if err != nil {
 		return err
 	}
 	unpaidDays += alphaDays
 	unpaidDeduction += alphaDeduction
 
-	halfDayHours, halfDayDeduction, err := service.HalfDayDeductionForPeriod(ctx, qtx, empID, start, end, hourlyRate)
+	halfDayHours, halfDayDeduction, err := service.HalfDayDeductionForPeriod(ctx, qtx, empID, cutFrom, end, hourlyRate)
 	if err != nil {
 		return err
 	}
 
-	cut, err := service.AttendanceCutsForPeriod(ctx, qtx, empID, start, end, ws.DailyRate, sched)
+	cut, err := service.AttendanceCutsForPeriod(ctx, qtx, empID, cutFrom, end, ws.DailyRate, sched)
 	if err != nil {
 		return err
 	}
 
 	calc := service.CalcLine(service.CalcLineInput{
-		BaseSalary:              ws.BaseSalary,
+		BaseSalary:              baseSalary,
 		DailyRate:               ws.DailyRate,
 		OvertimeDays:            0,
 		OvertimeHours:           overtimeHours,
@@ -635,7 +645,7 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		PayrollPeriodID:         period.ID,
 		EmployeeID:              empID,
 		WageStructureID:         ws.ID,
-		BaseSalary:              ws.BaseSalary,
+		BaseSalary:              baseSalary,
 		DailyRate:               ws.DailyRate,
 		OvertimeDays:            service.NumericFromFloat(0),
 		PublicHolidayDays:       service.NumericFromFloat(float64(holidayCount)),
@@ -666,6 +676,11 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	}
 	if err := qtx.SetPayrollLineAlpha(ctx, &db.SetPayrollLineAlphaParams{
 		ID: line.ID, AlphaUnpaidDays: int32(alphaDays), AlphaDeduction: alphaDeduction,
+	}); err != nil {
+		return err
+	}
+	if err := qtx.SetPayrollLineProbation(ctx, &db.SetPayrollLineProbationParams{
+		ID: line.ID, ProbationDays: int32(pw.ProbationDays),
 	}); err != nil {
 		return err
 	}
