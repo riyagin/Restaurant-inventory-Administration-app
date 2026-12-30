@@ -170,7 +170,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 FROM attendance_records
 WHERE employee_id = $1 AND date = $2
 `
@@ -211,6 +211,7 @@ func (q *Queries) GetAttendanceRecordByEmployeeDate(ctx context.Context, arg *Ge
 		&i.ReviewResolved,
 		&i.ServedShiftID,
 		&i.IsBackfill,
+		&i.IsLeaveSwap,
 	)
 	return &i, err
 }
@@ -220,7 +221,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 FROM attendance_records
 WHERE id = $1
 `
@@ -255,6 +256,7 @@ func (q *Queries) GetAttendanceRecordByID(ctx context.Context, id pgtype.UUID) (
 		&i.ReviewResolved,
 		&i.ServedShiftID,
 		&i.IsBackfill,
+		&i.IsLeaveSwap,
 	)
 	return &i, err
 }
@@ -344,7 +346,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 `
 
 type InsertAttendanceRecordParams struct {
@@ -425,6 +427,7 @@ func (q *Queries) InsertAttendanceRecord(ctx context.Context, arg *InsertAttenda
 		&i.ReviewResolved,
 		&i.ServedShiftID,
 		&i.IsBackfill,
+		&i.IsLeaveSwap,
 	)
 	return &i, err
 }
@@ -766,7 +769,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 `
 
 type UpdateAttendanceRecordParams struct {
@@ -845,6 +848,7 @@ func (q *Queries) UpdateAttendanceRecord(ctx context.Context, arg *UpdateAttenda
 		&i.ReviewResolved,
 		&i.ServedShiftID,
 		&i.IsBackfill,
+		&i.IsLeaveSwap,
 	)
 	return &i, err
 }

@@ -87,8 +87,14 @@ export default function LeaveBalancesPanel() {
 }
 
 // Alpha draws on the same allowance; an uncovered Alpha day is cut from pay.
+// overdrawn_days: leave saved over the allowance by an HR correction.
 export function UsedDaysCell({ balance: b }) {
-  if (!b.alpha_days) return <>{b.used_days}</>;
+  const over = b.overdrawn_days > 0 && (
+    <div title="Libur disimpan melebihi jatah (koreksi HR) — dinilai saat evaluasi" style={{ fontSize: '0.74rem', color: '#c5221f', fontWeight: 600 }}>
+      melebihi jatah {b.overdrawn_days} hari
+    </div>
+  );
+  if (!b.alpha_days) return <>{b.used_days}{over}</>;
   const parts = [];
   if (b.alpha_used_days) parts.push(`${b.alpha_used_days} hari dari alpha`);
   if (b.alpha_unpaid_days) parts.push(`${b.alpha_unpaid_days} alpha tidak dibayar`);
@@ -96,6 +102,7 @@ export function UsedDaysCell({ balance: b }) {
     <span title={`Libur ${b.leave_used_days} hari + alpha ${b.alpha_used_days} hari. Alpha yang tidak tertutup jatah dipotong dari gaji.`}>
       {b.used_days}
       <div style={{ fontSize: '0.74rem', color: '#c5221f' }}>{parts.join(' · ')}</div>
+      {over}
     </span>
   );
 }

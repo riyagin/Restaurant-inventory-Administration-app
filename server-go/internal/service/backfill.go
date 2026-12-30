@@ -807,7 +807,7 @@ func backfillLeaveDay(ctx context.Context, qtx *db.Queries, emp pgtype.UUID, dat
 		if err != nil {
 			return err
 		}
-		_, err = ApproveLeave(ctx, sq, req, lt, userID, pgtype.Text{String: "Data historis — disetujui superuser", Valid: true})
+		_, err = ApproveLeaveWith(ctx, sq, req, lt, userID, pgtype.Text{String: "Data historis — disetujui superuser", Valid: true}, ApproveOptions{Historical: true})
 		if errors.Is(err, ErrQuotaExceeded) {
 			reason = err.Error()
 			return errBackfillSkip

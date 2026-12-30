@@ -110,7 +110,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 FROM attendance_records
 WHERE employee_id = $1 AND date = $2;
 
@@ -119,7 +119,7 @@ SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_so
        check_in_photo_path, device_id, status, is_late, late_minutes,
        is_early_leave, early_leave_minutes, is_missing_checkout, note,
        is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill
+       is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap
 FROM attendance_records
 WHERE id = $1;
 
@@ -140,7 +140,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill;
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap;
 
 -- name: UpdateAttendanceRecord :one
 UPDATE attendance_records SET
@@ -169,7 +169,7 @@ RETURNING id, employee_id, date, check_in, check_out, check_in_source, check_out
           check_in_photo_path, device_id, status, is_late, late_minutes,
           is_early_leave, early_leave_minutes, is_missing_checkout, note,
           is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch,
-          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill;
+          is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap;
 
 -- name: SetAttendanceServedShift :exec
 -- The shift an employee actually worked that day (NULL = the rostered one).

@@ -89,6 +89,12 @@ func (h *AttendanceHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if s := strings.TrimSpace(body.Status); s != "" {
+		// Into or out of leave goes through a leave request (allowance,
+		// manpower planning), never a bare status flip.
+		if isLeaveStatusFlip(existing.Status, s) {
+			respondError(w, http.StatusBadRequest, "perubahan libur dilakukan lewat Koreksi Kehadiran → Ubah ke Libur / Batalkan Libur (Masuk Kerja)")
+			return
+		}
 		switch s {
 		case "present", "absent", "leave", "holiday":
 			state.Status = s

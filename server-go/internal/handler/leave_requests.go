@@ -234,19 +234,23 @@ func (h *LeaveHandler) CreateLeaveRequest(w http.ResponseWriter, r *http.Request
 
 	desc := fmt.Sprintf("Mengajukan libur %s (%s s/d %s, %d hari)", emp.FullName, body.StartDate, body.EndDate, dayCount)
 	if leaveType.UsesQuota {
-		res, err := service.ApproveLeave(ctx, qtx, req, leaveType, pgCreatedBy,
-			pgtype.Text{String: "Disetujui otomatis (jatah libur bulanan)", Valid: true})
+		res, err := service.ApproveLeaveWith(ctx, qtx, req, leaveType, pgCreatedBy,
+			pgtype.Text{String: "Disetujui otomatis (jatah libur bulanan)", Valid: true},
+			service.ApproveOptions{AllowOverQuota: body.ConfirmOverQuota})
 		if err != nil {
-			if errors.Is(err, service.ErrQuotaExceeded) {
-				respondError(w, http.StatusConflict, err.Error())
+			if respondQuotaExceeded(w, err) {
 				return
 			}
 			respondError(w, http.StatusInternalServerError, "gagal menyimpan pengajuan libur")
 			return
 		}
+		if len(res.OverQuota) > 0 && !reason.Valid {
+			respondError(w, http.StatusBadRequest, errOverQuotaNeedsReason.Error())
+			return
+		}
 		req = res.Request
 		desc = fmt.Sprintf("Mencatat libur %s (%s s/d %s, %d hari) — disetujui otomatis, %d hari kehadiran ditandai libur",
-			emp.FullName, body.StartDate, body.EndDate, dayCount, res.CoveredDays)
+			emp.FullName, body.StartDate, body.EndDate, dayCount, res.CoveredDays) + overQuotaDescription(res.OverQuota)
 		if isBackdated {
 			desc += " — MUNDUR TANGGAL"
 		}
@@ -281,14 +285,14 @@ const (
 )
 
 // approveOne runs in its own transaction.
-func (h *LeaveHandler) approveOne(ctx context.Context, id [16]byte, note pgtype.Text, mode leaveApproveMode) (*service.ApproveResult, error) {
+func (h *LeaveHandler) approveOne(ctx context.Context, id [16]byte, note pgtype.Text, mode leaveApproveMode, opts ...service.ApproveOptions) (*service.ApproveResult, error) {
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
-	res, err := h.approveInTx(ctx, h.queries.WithTx(tx), id, note, mode)
+	res, err := h.approveInTx(ctx, h.queries.WithTx(tx), id, note, mode, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +303,8 @@ func (h *LeaveHandler) approveOne(ctx context.Context, id [16]byte, note pgtype.
 }
 
 // approveInTx approves one request on qtx; the caller owns the transaction.
-func (h *LeaveHandler) approveInTx(ctx context.Context, qtx *db.Queries, id [16]byte, note pgtype.Text, mode leaveApproveMode) (*service.ApproveResult, error) {
+// opts (at most one) relaxes the approval; bulk modes pass none.
+func (h *LeaveHandler) approveInTx(ctx context.Context, qtx *db.Queries, id [16]byte, note pgtype.Text, mode leaveApproveMode, opts ...service.ApproveOptions) (*service.ApproveResult, error) {
 	req, err := qtx.GetLeaveRequestByID(ctx, pgtype.UUID{Bytes: id, Valid: true})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -320,12 +325,19 @@ func (h *LeaveHandler) approveInTx(ctx context.Context, qtx *db.Queries, id [16]
 	}
 
 	deciderID := middleware.UserIDFromCtx(ctx)
-	res, err := service.ApproveLeave(ctx, qtx, req, leaveType, pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}}, note)
+	var opt service.ApproveOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	res, err := service.ApproveLeaveWith(ctx, qtx, req, leaveType, pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}}, note, opt)
 	if err != nil {
 		return nil, err
 	}
+	if len(res.OverQuota) > 0 && !note.Valid {
+		return nil, errOverQuotaNeedsReason
+	}
 
-	desc := approveDescription(req, res)
+	desc := approveDescription(req, res) + overQuotaDescription(res.OverQuota)
 	if mode == leaveApproveBulkWithBackdated {
 		desc += " — persetujuan massal"
 	}
@@ -392,9 +404,15 @@ func (h *LeaveHandler) ApproveLeaveRequest(w http.ResponseWriter, r *http.Reques
 		note = pgtype.Text{String: s, Valid: true}
 	}
 
-	res, err := h.approveOne(r.Context(), id, note, leaveApproveSingle)
+	res, err := h.approveOne(r.Context(), id, note, leaveApproveSingle,
+		service.ApproveOptions{AllowOverQuota: body.ConfirmOverQuota})
 	if err != nil {
+		if respondQuotaExceeded(w, err) {
+			return
+		}
 		switch {
+		case errors.Is(err, errOverQuotaNeedsReason):
+			respondError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, errLeaveRequestNotFound):
 			respondError(w, http.StatusNotFound, "pengajuan libur tidak ditemukan")
 		case errors.Is(err, errLeaveRequestNotPending):

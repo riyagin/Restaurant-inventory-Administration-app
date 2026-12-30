@@ -4,6 +4,7 @@ import { getAttendance, getBranches, reconcileAttendance } from '../../api';
 import { fmtTime, todayWIB } from '../../time';
 import { isBranchOperator } from '../../roles';
 import AttendanceGrid from './AttendanceGrid';
+import { LEAVE_SWAP_META } from './attendanceStatus';
 import AttendanceRoster from './AttendanceRoster';
 import PersonAvatar from '../../components/PersonAvatar';
 
@@ -40,6 +41,7 @@ const STATUS_META = {
   holiday: { label: 'Libur Nasional', bg: '#f3e5f5', color: '#6a1b9a', dot: '#8e24aa' },
 };
 
+
 const SOURCE_META = {
   face:        { label: 'Wajah',      icon: '😊', bg: '#e8f0fe', color: '#1a56b0' },
   fingerprint: { label: 'Sidik Jari', icon: '☝',  bg: '#fff3e0', color: '#b45309' },
@@ -47,11 +49,13 @@ const SOURCE_META = {
 };
 
 // Present is the normal day and is left untagged; only the exceptions show.
-export function StatusChip({ status }) {
+// swap: the record's is_leave_swap — a leave day shows as "Tukar Libur".
+export function StatusChip({ status, swap }) {
   if (status === 'present') return null;
-  const s = STATUS_META[status] || { label: status || '-', bg: '#eee', color: '#555' };
+  const s = status === 'leave' && swap ? LEAVE_SWAP_META
+    : STATUS_META[status] || { label: status || '-', bg: '#eee', color: '#555' };
   return (
-    <span style={{ background: s.bg, color: s.color, padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem' }}>
+    <span title={s.title} style={{ background: s.bg, color: s.color, padding: '0.15rem 0.5rem', borderRadius: '4px', fontWeight: 600, fontSize: '0.78rem', ...(s.border ? { border: `1px dashed ${s.border}` } : null) }}>
       {s.label}
     </span>
   );
@@ -160,7 +164,7 @@ function EmployeeCard({ r, branchColor }) {
               <div style={{ fontSize: '0.72rem', color: '#999', fontFamily: 'monospace' }}>{r.employee_code}</div>
             </div>
           </div>
-          <StatusChip status={r.status} />
+          <StatusChip status={r.status} swap={r.is_leave_swap} />
         </div>
 
         {/* branch badge */}

@@ -108,6 +108,7 @@ type AttendanceRecord struct {
 	ReviewResolved     bool               `json:"review_resolved"`
 	ServedShiftID      pgtype.UUID        `json:"served_shift_id"`
 	IsBackfill         bool               `json:"is_backfill"`
+	IsLeaveSwap        bool               `json:"is_leave_swap"`
 }
 
 // ARSIP (migrasi 094): klaim Tunjangan Kesehatan sudah dihapus dari aplikasi. Hanya untuk referensi.

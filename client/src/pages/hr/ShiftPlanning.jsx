@@ -1,6 +1,7 @@
 // Shift settings, roster cell and bulk editors, shift profile and coverage view.
 // The date rule is enforced by the server; the UI only explains it.
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   getShifts, createShift, updateShift, deleteShift,
   saveShiftAssignments, updateEmployeeShiftProfile,
@@ -123,7 +124,8 @@ export function ShiftCellModal({ employee, day, branch, dates, today, approver, 
 
         {past ? (
           <p style={{ fontSize: 13, color: '#6b7280', background: '#f3f4f6', padding: '10px 12px', borderRadius: 6 }}>
-            Tanggal ini sudah lewat — jadwalnya tidak dapat diubah lagi.
+            Tanggal ini sudah lewat — jadwalnya tidak dapat diubah lagi. Untuk tukar libur (karyawan libur / masuk
+            berbeda dari rencana), gunakan <Link to="/hr/attendance/corrections">Koreksi Kehadiran</Link>: <em>Ubah ke Libur</em> dan <em>Batalkan Libur (Masuk Kerja)</em>.
           </p>
         ) : !onLeave && (
           <>

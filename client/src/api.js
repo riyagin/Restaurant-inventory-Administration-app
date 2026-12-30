@@ -583,6 +583,10 @@ export const clearAttendanceNoPunch = (id) => api.delete(`/hr/attendance/${id}/p
 export const getAttendanceShiftOptions = (id) => api.get(`/hr/attendance/${id}/shift-options`);
 export const setAttendanceServedShift  = (id, data) => api.post(`/hr/attendance/${id}/served-shift`, data);
 export const clearAttendanceServedShift = (id) => api.delete(`/hr/attendance/${id}/served-shift`);
+// Leave changed after the fact (Koreksi Kehadiran): Alpa → Libur, Libur → Masuk kerja.
+export const getAttendanceLeaveInfo   = (id) => api.get(`/hr/attendance/${id}/leave`);
+export const markAttendanceAsLeave    = (id, data) => api.post(`/hr/attendance/${id}/to-leave`, data);
+export const releaseAttendanceLeave   = (id, data) => api.post(`/hr/attendance/${id}/release-leave`, data);
 
 export const parseFingerprintImport   = (formData) => api.post('/hr/attendance/fingerprint-import/parse', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 export const confirmFingerprintImport = (formData) => api.post('/hr/attendance/fingerprint-import/confirm', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -683,7 +687,8 @@ export const getHRRequests        = (params) => api.get('/hr/requests', { params
 // Leave requests
 export const getLeaveRequests     = (params) => api.get('/hr/leave-requests', { params });
 export const createLeaveRequest   = (data) => api.post('/hr/leave-requests', data);
-export const approveLeaveRequest  = (id, note) => api.post(`/hr/leave-requests/${id}/approve`, { note });
+// opts: { confirm_over_quota: bool } — see approveLeave in leaveRules.js
+export const approveLeaveRequest  = (id, note, opts = {}) => api.post(`/hr/leave-requests/${id}/approve`, { note, ...opts });
 export const rejectLeaveRequest   = (id, note) => api.post(`/hr/leave-requests/${id}/reject`, { note });
 // opts: { cancel_from: 'YYYY-MM-DD', confirm_backdated: bool } — see cancelLeave in leaveRules.js
 export const cancelLeaveRequest   = (id, note, opts = {}) => api.post(`/hr/leave-requests/${id}/cancel`, { note, ...opts });

@@ -685,6 +685,10 @@ func main() {
 			r.Get("/api/hr/attendance/{id}/shift-options", attendanceHandler.ServedShiftOptions)
 			r.Post("/api/hr/attendance/{id}/served-shift", attendanceHandler.SetServedShift)
 			r.Delete("/api/hr/attendance/{id}/served-shift", attendanceHandler.ClearServedShift)
+			// Leave changed after the fact: Alpa → Libur, Libur → Masuk kerja.
+			r.Get("/api/hr/attendance/{id}/leave", attendanceHandler.LeaveCorrectionInfo)
+			r.Post("/api/hr/attendance/{id}/to-leave", attendanceHandler.MarkAsLeave)
+			r.Post("/api/hr/attendance/{id}/release-leave", attendanceHandler.ReleaseLeave)
 		})
 		// Attendance configuration & batch operations require HR access.
 		r.Group(func(r chi.Router) {

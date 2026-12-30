@@ -127,7 +127,7 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		    ar.device_id, ar.status, ar.is_late, ar.late_minutes,
 		    ar.is_early_leave, ar.early_leave_minutes, ar.is_missing_checkout, ar.note,
 		    ar.is_half_day, ar.half_day_lost_minutes, ar.half_day_type, ar.is_missing_checkin, ar.is_no_punch,
-		    ar.is_leave_punch, ar.excused_by,
+		    ar.is_leave_punch, ar.excused_by, ar.is_leave_swap,
 		    e.full_name, e.employee_code, e.branch_id, b.name AS branch_name,
 		    COALESCE(d.branch_id <> e.branch_id, false) AS is_remote,
 		    db.name AS clock_in_branch_name,
@@ -179,7 +179,9 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		IsLeavePunch bool `json:"is_leave_punch"`
 		// excused_by: the approved permit that shaped the day (late_arrival |
 		// early_departure | off_site), null when none.
-		ExcusedBy    pgtype.Text `json:"excused_by"`
+		ExcusedBy pgtype.Text `json:"excused_by"`
+		// is_leave_swap: "Tukar Libur" — leave approved after the day had passed.
+		IsLeaveSwap  bool        `json:"is_leave_swap"`
 		FullName     string      `json:"full_name"`
 		EmployeeCode string      `json:"employee_code"`
 		BranchID     pgtype.UUID `json:"branch_id"`
@@ -207,7 +209,7 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 			&x.DeviceID, &x.Status, &x.IsLate, &x.LateMinutes,
 			&x.IsEarlyLeave, &x.EarlyLeaveMinutes, &x.IsMissingCheckout, &x.Note,
 			&x.IsHalfDay, &x.HalfDayLostMinutes, &x.HalfDayType, &x.IsMissingCheckin, &x.IsNoPunch,
-			&x.IsLeavePunch, &x.ExcusedBy,
+			&x.IsLeavePunch, &x.ExcusedBy, &x.IsLeaveSwap,
 			&x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName,
 			&x.IsRemote, &x.ClockInBranchName, &x.NoShift, &x.FacePhotoPath,
 			&x.ServedShiftID, &x.ServedShiftName, &x.RosteredShiftName,

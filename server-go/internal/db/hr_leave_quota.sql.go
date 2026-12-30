@@ -27,6 +27,22 @@ func (q *Queries) DeleteLeaveQuotaUsageFrom(ctx context.Context, arg *DeleteLeav
 	return err
 }
 
+const deleteLeaveQuotaUsageOnDate = `-- name: DeleteLeaveQuotaUsageOnDate :exec
+DELETE FROM leave_quota_usage
+WHERE leave_request_id = $1 AND date = $2
+`
+
+type DeleteLeaveQuotaUsageOnDateParams struct {
+	LeaveRequestID pgtype.UUID `json:"leave_request_id"`
+	Day            pgtype.Date `json:"day"`
+}
+
+// Refunds the allowance of one released day of a leave (the employee came in).
+func (q *Queries) DeleteLeaveQuotaUsageOnDate(ctx context.Context, arg *DeleteLeaveQuotaUsageOnDateParams) error {
+	_, err := q.db.Exec(ctx, deleteLeaveQuotaUsageOnDate, arg.LeaveRequestID, arg.Day)
+	return err
+}
+
 const getLeaveMonthlyQuota = `-- name: GetLeaveMonthlyQuota :one
 SELECT quota_days FROM leave_monthly_quotas
 WHERE employee_id = $1 AND month = $2
@@ -230,6 +246,25 @@ func (q *Queries) ListMonthlyLeaveBalances(ctx context.Context, arg *ListMonthly
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveLeaveQuotaUsageAfter = `-- name: MoveLeaveQuotaUsageAfter :exec
+UPDATE leave_quota_usage
+SET leave_request_id = $1
+WHERE leave_request_id = $2 AND date > $3
+`
+
+type MoveLeaveQuotaUsageAfterParams struct {
+	ToRequestID   pgtype.UUID `json:"to_request_id"`
+	FromRequestID pgtype.UUID `json:"from_request_id"`
+	AfterDate     pgtype.Date `json:"after_date"`
+}
+
+// When a leave is split around a released day, the days after it move to the
+// new request with the allowance they already drew — nothing is re-charged.
+func (q *Queries) MoveLeaveQuotaUsageAfter(ctx context.Context, arg *MoveLeaveQuotaUsageAfterParams) error {
+	_, err := q.db.Exec(ctx, moveLeaveQuotaUsageAfter, arg.ToRequestID, arg.FromRequestID, arg.AfterDate)
+	return err
 }
 
 const sumLeaveQuotaUsage = `-- name: SumLeaveQuotaUsage :one

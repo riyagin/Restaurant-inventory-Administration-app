@@ -37,13 +37,13 @@ export function QuotaPreview({ employeeId, startDate, endDate }) {
     <div style={{ fontSize: '0.82rem', color: '#445', margin: '0.4rem 0' }}>
       {entries.map(([ym, need]) => {
         const b = months[ym];
-        const left = b ? b.quota_days - b.used_days : null;
+        const left = b ? Math.max(b.quota_days - b.used_days, 0) : null;
         const short = left !== null && need > left;
         return (
           <div key={ym} style={{ color: short ? '#c5221f' : undefined }}>
             Jatah libur {fmtMonth(ym)}{b && fmtPeriodRange(b) ? ` (${fmtPeriodRange(b)})` : ''}: sisa <strong>{left ?? '…'}</strong>{b ? ` / ${b.quota_days}` : ''} hari
             {' · '}pengajuan ini ±<strong>{need}</strong> hari
-            {short && ' — melebihi jatah, tidak dapat disimpan'}
+            {short && ' — melebihi jatah: dapat disimpan sebagai koreksi dengan konfirmasi dan alasan (selama periode gaji belum ditutup)'}
           </div>
         );
       })}

@@ -53,6 +53,11 @@ export function CutiTab({ employeeId }) {
             <BalanceStat label="Terpakai" value={current.used_days} color="#a06800" />
             <BalanceStat label="Sisa" value={current.unused_days} color={current.unused_days > 0 ? '#1e7e34' : '#c5221f'} />
           </div>
+          {current.overdrawn_days > 0 && (
+            <p style={{ fontSize: '0.85rem', color: '#c5221f', margin: '0.5rem 0 0', fontWeight: 600 }}>
+              Tidak ada sisa jatah — libur periode ini melebihi jatah {current.overdrawn_days} hari (koreksi HR). Dinilai saat evaluasi.
+            </p>
+          )}
           <p style={{ fontSize: '0.78rem', color: '#888', margin: '0.6rem 0 0' }}>
             {balance.default_quota} hari libur berbayar per bulan; Sabtu/Minggu dihitung {balance.weekend_cost} hari. Periode mengikuti tanggal tutup gaji. Sisa tidak terbawa ke periode berikutnya.
             {' '}Alpha (tidak masuk tanpa izin) memakai jatah yang sama; bila jatah tidak cukup, hari itu tidak dibayar.

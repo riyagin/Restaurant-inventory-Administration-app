@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { getAttendance, getEmployeePerformance } from '../../../api';
 import { StatusChip, SourceBadge, AnomalyChips, fmtTime } from '../AttendanceDashboard';
+import { isLeaveSwap, statusLabelOf } from '../attendanceStatus';
 import { fmtDateTime, ymd } from '../../../time';
 import { perfScoreColor } from './shared';
 
@@ -30,6 +31,7 @@ function buildAttendancePrintHtml({ employee, month, rows, perf }) {
 
   const counts = { present: 0, absent: 0, leave: 0, holiday: 0 };
   rows.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
+  const swapCount = rows.filter(isLeaveSwap).length;
   const lateCount = rows.filter(r => r.is_late).length;
   const score = perf?.score ?? 100;
   const violCount = perf?.violations?.length ?? 0;
@@ -46,7 +48,7 @@ function buildAttendancePrintHtml({ employee, month, rows, perf }) {
           <td>${escapeHtml(hari)}</td>
           <td class="c">${fmtTime(r.check_in) || '—'}</td>
           <td class="c">${fmtTime(r.check_out) || '—'}</td>
-          <td class="c">${escapeHtml(STATUS_PRINT_LABELS[r.status] || r.status || '-')}</td>
+          <td class="c">${escapeHtml(statusLabelOf(r, STATUS_PRINT_LABELS))}</td>
           <td>${escapeHtml(anomalyText(r)) || ''}</td>
         </tr>`;
       }).join('');
@@ -87,8 +89,8 @@ function buildAttendancePrintHtml({ employee, month, rows, perf }) {
   <div class="summary">
     <span class="chip">Hadir <b>${counts.present}</b></span>
     <span class="chip">Absen <b>${counts.absent}</b></span>
-    <span class="chip">Libur <b>${counts.leave}</b></span>
-    <span class="chip">Libur <b>${counts.holiday}</b></span>
+    <span class="chip">Libur <b>${counts.leave}</b>${swapCount ? ` (Tukar Libur ${swapCount})` : ''}</span>
+    <span class="chip">Libur Nasional <b>${counts.holiday}</b></span>
     <span class="chip">Terlambat <b>${lateCount}</b></span>
     <span class="chip">Skor Evaluasi <b>${score}/100</b> (${violCount} pelanggaran)</span>
   </div>
@@ -175,7 +177,7 @@ export function AttendanceTab({ employeeId, employee }) {
                   <td><SourceBadge source={r.check_in_source} /></td>
                   <td>{fmtTime(r.check_out)}</td>
                   <td><SourceBadge source={r.check_out_source} /></td>
-                  <td><StatusChip status={r.status} /></td>
+                  <td><StatusChip status={r.status} swap={r.is_leave_swap} /></td>
                   <td><AnomalyChips record={r} /></td>
                 </tr>
               ))}

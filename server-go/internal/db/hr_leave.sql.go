@@ -634,7 +634,7 @@ func (q *Queries) ListOverlappingRequests(ctx context.Context, arg *ListOverlapp
 }
 
 const releaseLeaveAttendance = `-- name: ReleaseLeaveAttendance :execrows
-UPDATE attendance_records SET status = 'absent'
+UPDATE attendance_records SET status = 'absent', is_leave_swap = false
 WHERE employee_id = $1 AND date = $2 AND status = 'leave'
 `
 
@@ -651,6 +651,50 @@ func (q *Queries) ReleaseLeaveAttendance(ctx context.Context, arg *ReleaseLeaveA
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const resizeLeaveRequest = `-- name: ResizeLeaveRequest :one
+UPDATE leave_requests
+SET start_date = $1, end_date = $2, day_count = $3
+WHERE id = $4
+RETURNING id, employee_id, leave_type_id, start_date, end_date, day_count, reason, status, decided_by, decided_at, decision_note, created_by, created_at, is_backdated, has_doctor_note
+`
+
+type ResizeLeaveRequestParams struct {
+	StartDate pgtype.Date `json:"start_date"`
+	EndDate   pgtype.Date `json:"end_date"`
+	DayCount  int32       `json:"day_count"`
+	ID        pgtype.UUID `json:"id"`
+}
+
+// Releasing one day of a leave (the employee came in) reshapes it to the
+// days on one side of the released day.
+func (q *Queries) ResizeLeaveRequest(ctx context.Context, arg *ResizeLeaveRequestParams) (*LeaveRequest, error) {
+	row := q.db.QueryRow(ctx, resizeLeaveRequest,
+		arg.StartDate,
+		arg.EndDate,
+		arg.DayCount,
+		arg.ID,
+	)
+	var i LeaveRequest
+	err := row.Scan(
+		&i.ID,
+		&i.EmployeeID,
+		&i.LeaveTypeID,
+		&i.StartDate,
+		&i.EndDate,
+		&i.DayCount,
+		&i.Reason,
+		&i.Status,
+		&i.DecidedBy,
+		&i.DecidedAt,
+		&i.DecisionNote,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.IsBackdated,
+		&i.HasDoctorNote,
+	)
+	return &i, err
 }
 
 const setLeaveBalanceQuota = `-- name: SetLeaveBalanceQuota :one
@@ -821,20 +865,23 @@ func (q *Queries) UpdateLeaveType(ctx context.Context, arg *UpdateLeaveTypeParam
 
 const upsertLeaveAttendance = `-- name: UpsertLeaveAttendance :exec
 
-INSERT INTO attendance_records (id, employee_id, date, status)
-VALUES (gen_random_uuid(), $1, $2, 'leave')
+INSERT INTO attendance_records (id, employee_id, date, status, is_leave_swap)
+VALUES (gen_random_uuid(), $1, $2, 'leave', $3)
 ON CONFLICT (employee_id, date)
-DO UPDATE SET status = 'leave'
+DO UPDATE SET status = 'leave', is_leave_swap = EXCLUDED.is_leave_swap
 WHERE attendance_records.check_in IS NULL
 `
 
 type UpsertLeaveAttendanceParams struct {
-	EmployeeID pgtype.UUID `json:"employee_id"`
-	Date       pgtype.Date `json:"date"`
+	EmployeeID  pgtype.UUID `json:"employee_id"`
+	Date        pgtype.Date `json:"date"`
+	IsLeaveSwap bool        `json:"is_leave_swap"`
 }
 
 // ── Attendance upsert for approved leave ─────────────────────────────────────
+// is_leave_swap: the day had already passed when the leave was approved
+// ("Tukar Libur", migration 100).
 func (q *Queries) UpsertLeaveAttendance(ctx context.Context, arg *UpsertLeaveAttendanceParams) error {
-	_, err := q.db.Exec(ctx, upsertLeaveAttendance, arg.EmployeeID, arg.Date)
+	_, err := q.db.Exec(ctx, upsertLeaveAttendance, arg.EmployeeID, arg.Date, arg.IsLeaveSwap)
 	return err
 }

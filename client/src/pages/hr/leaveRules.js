@@ -1,9 +1,11 @@
-import { createLeaveRequest, cancelLeaveRequest } from '../../api';
+import { createLeaveRequest, cancelLeaveRequest, approveLeaveRequest } from '../../api';
 
 import { todayWIB } from '../../time';
 // Leave rules shared by every leave form; the server is authoritative.
 // Allowance: 4 days per payroll period (Sat/Sun cost 2), no carry-over.
-// Cuti is approved on save (refused when short); other types wait for a manager.
+// Cuti is approved on save; other types wait for a manager. When the allowance
+// is used up, HR may still save it (a field correction) after confirming and
+// giving a reason, until the period's payroll is closed.
 // Backdated requests must be confirmed.
 
 export const WEEKEND_COST = 2;
@@ -76,23 +78,73 @@ export async function cancelLeave(id, note, cancelFrom) {
   return cancelLeaveRequest(id, note, opts);
 }
 
-// submitLeaveRequest prompts before a backdated request; resolves null when cancelled.
+// overQuotaShortfall reads a 409 'quota_exceeded' answer the user may override.
+const overQuotaShortfall = (err) => {
+  const d = err?.response?.data;
+  return d?.code === 'quota_exceeded' && d.can_override ? d : null;
+};
+
+// askOverQuota shows that the employee has no allowance left and asks whether
+// to save anyway. Resolves the reason to send, or null when the user backs out.
+export function askOverQuota(data, reason = '') {
+  const lines = (data.shortfalls || []).map(s =>
+    `• Periode ${s.period_start} s/d ${s.period_end}: sisa ${Math.max(s.quota_days - s.used_days, 0)} hari, `
+    + `dibutuhkan ${s.needed_days} hari → melebihi jatah ${s.over_days} hari`);
+  if (!window.confirm('Karyawan tidak punya sisa jatah libur.\n\n' + lines.join('\n')
+    + '\n\nTetap simpan agar data sesuai kejadian di lapangan? Kelebihan jatah dicatat di log dan dinilai saat '
+    + 'evaluasi (jumlah hari masuk; sisa jatah tidak diuangkan). Bila ini tukar hari libur, batalkan juga libur di '
+    + 'tanggal semula agar jatah kembali seimbang.')) return null;
+  let r = (reason || '').trim();
+  while (!r) {
+    const v = window.prompt('Alasan menyimpan melebihi jatah (wajib):', '');
+    if (v === null) return null;
+    r = v.trim();
+  }
+  return r;
+}
+
+// submitLeaveRequest prompts before a backdated request and before saving over
+// the allowance; resolves null when the user backs out.
 export async function submitLeaveRequest(form, { autoApproved = false } = {}) {
-  let confirmed = false;
+  let payload = { ...form, confirm_backdated: false };
   if (isBackdated(form.start_date)) {
     if (!window.confirm(backdatedMessage(form.start_date, autoApproved))) return null;
-    confirmed = true;
+    payload.confirm_backdated = true;
   }
-  try {
-    const r = await createLeaveRequest({ ...form, confirm_backdated: confirmed });
-    return r.data;
-  } catch (err) {
-    if (!confirmed && err?.response?.data?.code === 'backdated_requires_confirmation') {
-      if (!window.confirm(backdatedMessage(form.start_date, autoApproved))) return null;
-      const r = await createLeaveRequest({ ...form, confirm_backdated: true });
+  for (;;) {
+    try {
+      const r = await createLeaveRequest(payload);
       return r.data;
+    } catch (err) {
+      if (!payload.confirm_backdated && err?.response?.data?.code === 'backdated_requires_confirmation') {
+        if (!window.confirm(backdatedMessage(form.start_date, autoApproved))) return null;
+        payload = { ...payload, confirm_backdated: true };
+        continue;
+      }
+      const over = !payload.confirm_over_quota && overQuotaShortfall(err);
+      if (over) {
+        const reason = askOverQuota(over, payload.reason);
+        if (reason === null) return null;
+        payload = { ...payload, reason, confirm_over_quota: true };
+        continue;
+      }
+      throw err;
     }
-    throw err;
+  }
+}
+
+// approveLeave approves one request, offering to approve it over the allowance
+// when that is what stands in the way (the note doubles as the reason).
+// Resolves the axios response, or null when the user backs out.
+export async function approveLeave(id, note) {
+  try {
+    return await approveLeaveRequest(id, note);
+  } catch (err) {
+    const over = overQuotaShortfall(err);
+    if (!over) throw err;
+    const reason = askOverQuota(over, note);
+    if (reason === null) return null;
+    return approveLeaveRequest(id, reason, { confirm_over_quota: true });
   }
 }
 

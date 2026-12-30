@@ -246,6 +246,9 @@ var branchOperatorRoutes = []string{
 	"GET /api/hr/attendance/*/shift-options",
 	"POST /api/hr/attendance/*/served-shift",
 	"DELETE /api/hr/attendance/*/served-shift",
+	"GET /api/hr/attendance/*/leave",
+	"POST /api/hr/attendance/*/to-leave",
+	"POST /api/hr/attendance/*/release-leave",
 	// Leave (cuti / izin) requests.
 	"GET /api/hr/leave-types",
 	"GET /api/hr/leave-requests",

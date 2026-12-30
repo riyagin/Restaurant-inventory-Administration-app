@@ -15,7 +15,7 @@ const shortMonth = (ym) => fmtMonth(ym).split(' ')[0];
 // "Sisa libur Okt: 2/4" for each month the view touches.
 function leaveBalanceLabel(emp) {
   return (emp.leave_balance || [])
-    .map(b => `Sisa libur ${shortMonth(b.month)}: ${b.quota_days - b.used_days}/${b.quota_days}`)
+    .map(b => `Sisa libur ${shortMonth(b.month)}: ${Math.max(b.quota_days - b.used_days, 0)}/${b.quota_days}${b.overdrawn_days > 0 ? ` (lebih ${b.overdrawn_days})` : ''}`)
     .join(' · ');
 }
 
@@ -934,11 +934,11 @@ function SectionRows({ section, colCount, shiftsById, today, compact, rowIndex, 
               <div style={{ fontSize: 11, color: '#9ca3af' }}>{emp.position}</div>
             )}
             {(emp.leave_balance || []).map(b => {
-              const left = b.quota_days - b.used_days;
+              const left = Math.max(b.quota_days - b.used_days, 0);
               return (
                 <div key={b.month} style={{ fontSize: 11, color: left > 0 ? '#15803d' : '#b91c1c' }}
-                  title={`Jatah libur ${fmtMonth(b.month)} (${fmtPeriodRange(b)}): terpakai ${b.used_days} dari ${b.quota_days} hari`}>
-                  Sisa libur {shortMonth(b.month)}: {left}/{b.quota_days}
+                  title={`Jatah libur ${fmtMonth(b.month)} (${fmtPeriodRange(b)}): terpakai ${b.used_days} dari ${b.quota_days} hari${b.overdrawn_days > 0 ? ` — melebihi jatah ${b.overdrawn_days} hari (koreksi HR)` : ''}`}>
+                  Sisa libur {shortMonth(b.month)}: {left}/{b.quota_days}{b.overdrawn_days > 0 && <b> (lebih {b.overdrawn_days})</b>}
                 </div>
               );
             })}

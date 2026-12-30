@@ -1,13 +1,13 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  getLeaveRequests, approveLeaveRequest, rejectLeaveRequest,
+  getLeaveRequests, rejectLeaveRequest,
   getLeaveTypes, getBranches, setLeaveDoctorNote,
   bulkApproveLeaveRequests, bulkRejectLeaveRequests,
 } from '../../api';
 import { canApprove } from '../../roles';
 import EmployeePicker from '../../components/EmployeePicker';
 import RowActions from '../../components/RowActions';
-import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom } from './leaveRules';
+import { todayLocal, submitLeaveRequest, cancelLeave, defaultCancelFrom, approveLeave } from './leaveRules';
 import { QuotaPreview, BackdatedNotice, BackdatedBadge, DoctorNoteField, CancelFromField } from './LeaveRuleWidgets';
 import LeaveBalancesPanel from './LeaveBalancesPanel';
 
@@ -133,7 +133,7 @@ function DecisionModal({ action, request, onClose, onDone }) {
 
   const titles = { approve: 'Setujui Pengajuan', reject: 'Tolak Pengajuan', cancel: 'Batalkan Pengajuan' };
   const fns = {
-    approve: approveLeaveRequest, reject: rejectLeaveRequest,
+    approve: approveLeave, reject: rejectLeaveRequest,
     cancel: (id, n) => cancelLeave(id, n, pickCancelFrom ? cancelFrom : ''),
   };
 

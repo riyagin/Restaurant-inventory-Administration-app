@@ -11,6 +11,18 @@ ON CONFLICT (employee_id, date) DO NOTHING;
 DELETE FROM leave_quota_usage
 WHERE leave_request_id = sqlc.arg(leave_request_id) AND date >= sqlc.arg(from_date);
 
+-- name: DeleteLeaveQuotaUsageOnDate :exec
+-- Refunds the allowance of one released day of a leave (the employee came in).
+DELETE FROM leave_quota_usage
+WHERE leave_request_id = sqlc.arg(leave_request_id) AND date = sqlc.arg(day);
+
+-- name: MoveLeaveQuotaUsageAfter :exec
+-- When a leave is split around a released day, the days after it move to the
+-- new request with the allowance they already drew — nothing is re-charged.
+UPDATE leave_quota_usage
+SET leave_request_id = sqlc.arg(to_request_id)
+WHERE leave_request_id = sqlc.arg(from_request_id) AND date > sqlc.arg(after_date);
+
 -- name: SumLeaveQuotaUsage :one
 SELECT COALESCE(SUM(cost), 0)::int
 FROM leave_quota_usage

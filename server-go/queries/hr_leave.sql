@@ -87,6 +87,14 @@ SET end_date = sqlc.arg(end_date), day_count = sqlc.arg(day_count)
 WHERE id = sqlc.arg(id)
 RETURNING *;
 
+-- name: ResizeLeaveRequest :one
+-- Releasing one day of a leave (the employee came in) reshapes it to the
+-- days on one side of the released day.
+UPDATE leave_requests
+SET start_date = sqlc.arg(start_date), end_date = sqlc.arg(end_date), day_count = sqlc.arg(day_count)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
 -- name: ListOverlappingRequests :many
 SELECT * FROM leave_requests
 WHERE employee_id = $1
@@ -137,10 +145,12 @@ WHERE date >= $1 AND date <= $2;
 -- ── Attendance upsert for approved leave ─────────────────────────────────────
 
 -- name: UpsertLeaveAttendance :exec
-INSERT INTO attendance_records (id, employee_id, date, status)
-VALUES (gen_random_uuid(), $1, $2, 'leave')
+-- is_leave_swap: the day had already passed when the leave was approved
+-- ("Tukar Libur", migration 100).
+INSERT INTO attendance_records (id, employee_id, date, status, is_leave_swap)
+VALUES (gen_random_uuid(), $1, $2, 'leave', sqlc.arg(is_leave_swap))
 ON CONFLICT (employee_id, date)
-DO UPDATE SET status = 'leave'
+DO UPDATE SET status = 'leave', is_leave_swap = EXCLUDED.is_leave_swap
 WHERE attendance_records.check_in IS NULL;
 
 -- name: HasCheckInOnDate :one
@@ -152,7 +162,7 @@ SELECT EXISTS (
 -- name: ReleaseLeaveAttendance :execrows
 -- Turns a cancelled leave day back into an ordinary day; the caller then
 -- rebuilds it from punches (present) or leaves it absent.
-UPDATE attendance_records SET status = 'absent'
+UPDATE attendance_records SET status = 'absent', is_leave_swap = false
 WHERE employee_id = $1 AND date = $2 AND status = 'leave';
 
 -- name: DeleteLeaveAttendanceWithoutCheckIn :exec

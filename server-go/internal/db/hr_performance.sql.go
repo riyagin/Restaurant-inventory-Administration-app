@@ -397,7 +397,7 @@ func (q *Queries) ListActivePerformancePoliciesByRule(ctx context.Context, ruleT
 
 const listAttendanceRecordsForDate = `-- name: ListAttendanceRecordsForDate :many
 
-SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_source, check_in_photo_path, device_id, status, is_late, late_minutes, is_early_leave, early_leave_minutes, is_missing_checkout, note, is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch, is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill FROM attendance_records
+SELECT id, employee_id, date, check_in, check_out, check_in_source, check_out_source, check_in_photo_path, device_id, status, is_late, late_minutes, is_early_leave, early_leave_minutes, is_missing_checkout, note, is_half_day, half_day_lost_minutes, half_day_type, is_missing_checkin, is_no_punch, is_leave_punch, excused_by, review_resolved, served_shift_id, is_backfill, is_leave_swap FROM attendance_records
 WHERE date = $1
 `
 
@@ -438,6 +438,7 @@ func (q *Queries) ListAttendanceRecordsForDate(ctx context.Context, date pgtype.
 			&i.ReviewResolved,
 			&i.ServedShiftID,
 			&i.IsBackfill,
+			&i.IsLeaveSwap,
 		); err != nil {
 			return nil, err
 		}

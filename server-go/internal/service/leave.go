@@ -23,13 +23,17 @@ const (
 )
 
 // QuotaExceededError names the allowance period that would be overdrawn and by
-// how much.
+// how much. Shortfalls lists every period short (the first is the one in the
+// embedded fields). Overridable is true when every short period's payroll is
+// still open, so HR may save the leave anyway (ApproveOptions.AllowOverQuota).
 type QuotaExceededError struct {
-	Month  time.Time
-	Cutoff int
-	Quota  int
-	Used   int
-	Needed int
+	Month       time.Time
+	Cutoff      int
+	Quota       int
+	Used        int
+	Needed      int
+	Shortfalls  []QuotaShortfall
+	Overridable bool
 }
 
 func (e *QuotaExceededError) Error() string {
@@ -216,6 +220,47 @@ type ApproveResult struct {
 	Request     *db.LeaveRequest `json:"request"`
 	CoveredDays int              `json:"covered_days"`
 	SkippedDays []string         `json:"skipped_days"`
+	// OverQuota lists the allowance periods this approval overdrew (only with
+	// ApproveOptions.AllowOverQuota); empty when the allowance covered it.
+	OverQuota []QuotaShortfall `json:"over_quota"`
+}
+
+// QuotaShortfall is one allowance period a quota leave does not fit in.
+type QuotaShortfall struct {
+	Month         string `json:"month"`        // YYYY-MM, the period's label
+	PeriodStart   string `json:"period_start"` // YYYY-MM-DD
+	PeriodEnd     string `json:"period_end"`   // YYYY-MM-DD, inclusive
+	Quota         int    `json:"quota_days"`
+	Used          int    `json:"used_days"` // leave + Alpha already drawn
+	Needed        int    `json:"needed_days"`
+	OverDays      int    `json:"over_days"` // how far the period ends up overdrawn
+	PayrollClosed bool   `json:"payroll_closed"`
+}
+
+// ApproveOptions relaxes ApproveLeave for corrections keyed in by HR.
+type ApproveOptions struct {
+	// AllowOverQuota lets a quota leave overdraw an allowance period while that
+	// period's payroll is still open: records are corrected to what happened on
+	// the field, and the evaluation (attendance days, unused allowance paid out)
+	// settles the consequences. A period whose payroll is closed or paid is
+	// never overdrawn.
+	AllowOverQuota bool
+	// Historical: entering past data (superuser backfill), not a correction —
+	// past days are not marked as Tukar Libur.
+	Historical bool
+}
+
+// PayrollClosedForPeriod reports whether the payroll run for the allowance
+// period labelled month is closed or paid (no run yet = open).
+func PayrollClosedForPeriod(ctx context.Context, qtx *db.Queries, month time.Time) (bool, error) {
+	p, err := qtx.GetPayrollPeriodByMonth(ctx, pgtype.Date{Time: MonthStart(month), Valid: true})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return p.Status != "open", nil
 }
 
 // MonthlyLeaveQuota is the employee's allowance for month: the per-month
@@ -254,8 +299,11 @@ type MonthlyLeaveBalance struct {
 	QuotaDays   int    `json:"quota_days"`
 	UsedDays    int    `json:"used_days"` // leave + Alpha
 	UnusedDays  int    `json:"unused_days"`
-	Closed      bool   `json:"closed"`
-	Overridden  bool   `json:"overridden"`
+	// OverdrawnDays: how far used exceeds the allowance (leave saved over the
+	// allowance by an HR correction); UnusedDays is then 0, never negative.
+	OverdrawnDays int  `json:"overdrawn_days"`
+	Closed        bool `json:"closed"`
+	Overridden    bool `json:"overridden"`
 	// Breakdown of UsedDays, and Alpha days the allowance could not cover
 	// (those are cut from pay instead). See service/alpha.go.
 	LeaveUsedDays   int `json:"leave_used_days"`
@@ -273,6 +321,7 @@ func (b MonthlyLeaveBalance) WithAlpha(alphaDates []time.Time) MonthlyLeaveBalan
 	b.AlphaUnpaidDays = AlphaUnpaidDays(days)
 	b.UsedDays = b.LeaveUsedDays + b.AlphaUsedDays
 	b.UnusedDays = max(b.QuotaDays-b.UsedDays, 0)
+	b.OverdrawnDays = max(b.UsedDays-b.QuotaDays, 0)
 	return b
 }
 
@@ -310,6 +359,7 @@ func NewMonthlyLeaveBalance(month time.Time, quota, used int, overridden bool, t
 		QuotaDays:     quota,
 		UsedDays:      used,
 		UnusedDays:    max(quota-used, 0),
+		OverdrawnDays: max(used-quota, 0),
 		Closed:        m.Before(LeavePeriodOf(dateOnlyUTC(today), cutoff)),
 		Overridden:    overridden,
 		LeaveUsedDays: used,
@@ -382,6 +432,13 @@ func MonthlyLeaveBalances(ctx context.Context, qtx *db.Queries, employeeID pgtyp
 // ApproveLeave writes leave attendance (skipping checked-in days) and, for quota
 // types, checks and records the allowance per period. Requires a transaction.
 func ApproveLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, leaveType *db.LeaveType, deciderID pgtype.UUID, note pgtype.Text) (*ApproveResult, error) {
+	return ApproveLeaveWith(ctx, qtx, req, leaveType, deciderID, note, ApproveOptions{})
+}
+
+// ApproveLeaveWith is ApproveLeave with options. Without AllowOverQuota a short
+// allowance is refused with *QuotaExceededError; with it, the leave is saved
+// and the overdraft reported, unless a short period's payroll is closed.
+func ApproveLeaveWith(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, leaveType *db.LeaveType, deciderID pgtype.UUID, note pgtype.Text, opts ApproveOptions) (*ApproveResult, error) {
 	start := req.StartDate.Time
 	end := req.EndDate.Time
 
@@ -391,7 +448,7 @@ func ApproveLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, le
 		return nil, err
 	}
 
-	res := &ApproveResult{SkippedDays: []string{}}
+	res := &ApproveResult{SkippedDays: []string{}, OverQuota: []QuotaShortfall{}}
 	var covered []time.Time
 	for _, d := range WorkingDaysInRange(start, end, workDays, holidays) {
 		hasCheckIn, err := qtx.HasCheckInOnDate(ctx, &db.HasCheckInOnDateParams{
@@ -413,6 +470,7 @@ func ApproveLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, le
 		if err != nil {
 			return nil, err
 		}
+		var qe *QuotaExceededError
 		for _, mc := range QuotaCostByMonth(covered, cutoff) {
 			quota, err := MonthlyLeaveQuota(ctx, qtx, req.EmployeeID, mc.Month)
 			if err != nil {
@@ -425,9 +483,31 @@ func ApproveLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, le
 				return nil, err
 			}
 			used := am.LeaveUsed + am.AlphaUsed()
-			if !QuotaSufficient(quota, used, mc.Cost) {
-				return nil, &QuotaExceededError{Month: mc.Month, Cutoff: cutoff, Quota: quota, Used: used, Needed: mc.Cost}
+			if QuotaSufficient(quota, used, mc.Cost) {
+				continue
 			}
+			closed, err := PayrollClosedForPeriod(ctx, qtx, mc.Month)
+			if err != nil {
+				return nil, err
+			}
+			from, to := LeavePeriodRange(mc.Month, cutoff)
+			sf := QuotaShortfall{
+				Month: mc.Month.Format("2006-01"), PeriodStart: from.Format("2006-01-02"),
+				PeriodEnd: to.AddDate(0, 0, -1).Format("2006-01-02"),
+				Quota:     quota, Used: used, Needed: mc.Cost,
+				OverDays: used + mc.Cost - max(quota, 0), PayrollClosed: closed,
+			}
+			if qe == nil {
+				qe = &QuotaExceededError{Month: mc.Month, Cutoff: cutoff, Quota: quota, Used: used, Needed: mc.Cost, Overridable: true}
+			}
+			qe.Shortfalls = append(qe.Shortfalls, sf)
+			qe.Overridable = qe.Overridable && !closed
+		}
+		if qe != nil {
+			if !opts.AllowOverQuota || !qe.Overridable {
+				return nil, qe
+			}
+			res.OverQuota = qe.Shortfalls
 		}
 	}
 
@@ -442,11 +522,15 @@ func ApproveLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest, le
 	}
 	res.Request = updated
 
+	// A day already over when its leave is approved is a "Tukar Libur": leave
+	// entered after the fact because plans changed on the field.
+	today := TodayWIB()
 	for _, d := range covered {
 		pgDate := pgtype.Date{Time: d, Valid: true}
 		if err := qtx.UpsertLeaveAttendance(ctx, &db.UpsertLeaveAttendanceParams{
-			EmployeeID: req.EmployeeID,
-			Date:       pgDate,
+			EmployeeID:  req.EmployeeID,
+			Date:        pgDate,
+			IsLeaveSwap: !opts.Historical && d.Before(today),
 		}); err != nil {
 			return nil, err
 		}

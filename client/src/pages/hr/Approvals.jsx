@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   getHRRequests,
-  approveLeaveRequest, rejectLeaveRequest,
+  rejectLeaveRequest,
   approveOvertimeRequest, rejectOvertimeRequest,
   approveShiftChange, rejectShiftChange,
   approveAttendancePermission, rejectAttendancePermission,
@@ -9,6 +9,7 @@ import {
 } from '../../api';
 import { canApprove } from '../../roles';
 import { BackdatedBadge } from './LeaveRuleWidgets';
+import { approveLeave } from './leaveRules';
 import Pagination from '../../components/Pagination';
 import SearchBox from '../../components/SearchBox';
 import RowActions from '../../components/RowActions';
@@ -35,7 +36,7 @@ function TypeBadge({ type }) {
 // change is always about today's roster; once the day has passed it is
 // `expired` and can only be rejected (the server refuses to approve it).
 
-const APPROVE_FNS = { leave: approveLeaveRequest, overtime: approveOvertimeRequest, shift: approveShiftChange, permission: approveAttendancePermission };
+const APPROVE_FNS = { leave: approveLeave, overtime: approveOvertimeRequest, shift: approveShiftChange, permission: approveAttendancePermission };
 const REJECT_FNS = { leave: rejectLeaveRequest, overtime: rejectOvertimeRequest, shift: rejectShiftChange, permission: rejectAttendancePermission };
 
 const OUTCOME = {
@@ -552,7 +553,11 @@ function DecisionModal({ action, request, onClose, onDone }) {
 
   const run = async () => {
     setBusy(true); setError('');
-    try { await fn(request.id, note); onDone(); }
+    try {
+      const r = await fn(request.id, note);
+      if (r === null) { setBusy(false); return; } // backed out of the over-quota prompt
+      onDone();
+    }
     catch (err) { setError(err?.response?.data?.error || 'Gagal memproses.'); setBusy(false); }
   };
 

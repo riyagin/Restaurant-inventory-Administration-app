@@ -2,6 +2,9 @@ package handler
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -47,13 +50,57 @@ type createLeaveRequestBody struct {
 	Reason        string `json:"reason"`
 	// ConfirmBackdated is required for a start date before today.
 	ConfirmBackdated bool `json:"confirm_backdated"`
+	// ConfirmOverQuota saves cuti beyond the allowance (an HR correction);
+	// a reason is then required. Refused once the period's payroll is closed.
+	ConfirmOverQuota bool `json:"confirm_over_quota"`
 }
 
-const codeBackdatedNeedsConfirm = "backdated_requires_confirmation"
+const (
+	codeBackdatedNeedsConfirm = "backdated_requires_confirmation"
+	codeQuotaExceeded         = "quota_exceeded"
+)
 
 type decisionBody struct {
-	Note string `json:"note"`
+	Note             string `json:"note"`
+	ConfirmOverQuota bool   `json:"confirm_over_quota"`
 }
+
+// respondQuotaExceeded answers a short allowance with 409 and what the UI needs
+// to offer saving it anyway: can_override (every short period's payroll still
+// open) and the shortfall per period. Returns false when err is not a quota error.
+func respondQuotaExceeded(w http.ResponseWriter, err error) bool {
+	var qe *service.QuotaExceededError
+	if !errors.As(err, &qe) {
+		return false
+	}
+	msg := qe.Error()
+	if qe.Overridable {
+		msg += " — karyawan tidak punya sisa jatah. Koreksi tetap dapat disimpan melebihi jatah dengan konfirmasi dan alasan."
+	} else {
+		msg += " — periode gaji sudah ditutup, tidak dapat disimpan melebihi jatah."
+	}
+	respondJSON(w, http.StatusConflict, map[string]any{
+		"error":        msg,
+		"code":         codeQuotaExceeded,
+		"can_override": qe.Overridable,
+		"shortfalls":   qe.Shortfalls,
+	})
+	return true
+}
+
+// overQuotaDescription is the activity-log suffix for leave saved over the allowance.
+func overQuotaDescription(over []service.QuotaShortfall) string {
+	if len(over) == 0 {
+		return ""
+	}
+	parts := make([]string, len(over))
+	for i, o := range over {
+		parts[i] = fmt.Sprintf("periode %s lebih %d hari", o.Month, o.OverDays)
+	}
+	return " — MELEBIHI JATAH (" + strings.Join(parts, ", ") + ")"
+}
+
+var errOverQuotaNeedsReason = errors.New("alasan wajib diisi untuk menyimpan libur melebihi jatah")
 
 // cancelLeaveBody: cancel_from (YYYY-MM-DD, optional) is the first day given
 // back; before today it needs confirm_backdated.
