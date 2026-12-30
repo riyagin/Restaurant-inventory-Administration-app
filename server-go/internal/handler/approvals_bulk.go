@@ -18,7 +18,7 @@ import (
 )
 
 // Bulk approval of the Persetujuan queue (leave, overtime, shift changes,
-// attendance permits) — manager only.
+// attendance permits, attendance status changes) — manager only.
 //
 // Every item goes through the same per-type approval code as the single
 // buttons, so quota checks, attendance rebuilds and the activity log are
@@ -45,7 +45,7 @@ func NewBulkApprovalHandler(pool *pgxpool.Pool, queries *db.Queries, leave *Leav
 	return &BulkApprovalHandler{pool: pool, queries: queries, leave: leave, shift: shift}
 }
 
-var bulkApprovalKinds = []string{"leave", "overtime", "shift", "permission"}
+var bulkApprovalKinds = []string{"leave", "overtime", "shift", "permission", "attendance"}
 
 const (
 	bulkApprovalMaxPreview = 2000
@@ -137,6 +137,19 @@ func (h *BulkApprovalHandler) listPending(ctx context.Context, q db.DBTX, kinds 
 			FROM attendance_permissions p
 			JOIN employees e ON e.id = p.employee_id
 			WHERE p.status = 'pending'
+			UNION ALL
+			SELECT 'attendance', a.id::text, e.full_name, COALESCE(e.employee_code, ''), a.date, a.date,
+			       'Ubah status → ' || CASE a.kind WHEN 'present' THEN 'Hadir' WHEN 'late' THEN 'Terlambat'
+			                                       WHEN 'no_punch' THEN 'Hadir Tanpa Absen' WHEN 'shift' THEN 'Atur Shift'
+			                                       ELSE 'Alpa' END
+			       || COALESCE(' ' || to_char(a.check_in AT TIME ZONE 'Asia/Jakarta', 'HH24:MI'), '')
+			       || COALESCE('–' || to_char(a.check_out AT TIME ZONE 'Asia/Jakarta', 'HH24:MI'), '')
+			       || COALESCE(' · shift ' || sd.code, ''),
+			       a.is_backdated, a.created_at, e.branch_id, e.id
+			FROM attendance_status_requests a
+			JOIN employees e ON e.id = a.employee_id
+			LEFT JOIN shift_definitions sd ON sd.id = a.shift_id
+			WHERE a.status = 'pending'
 		) q
 		JOIN employees e ON e.id = q.emp_id
 		WHERE q.kind = ANY($1::text[])
@@ -210,6 +223,9 @@ func (h *BulkApprovalHandler) approveItem(ctx context.Context, tx pgx.Tx, it bul
 	case "shift":
 		_, err := h.shift.decideShiftChangeInTx(ctx, tx, id, note, bulkApprovalLogSuffix, h.shift.approveShiftChangeFn)
 		return err
+
+	case "attendance":
+		return decideStatusRequestInTx(ctx, tx, qtx, pgtype.UUID{Bytes: id, Valid: true}, "approve", note, bulkApprovalLogSuffix)
 	}
 	return errBulkUnknownKind
 }
@@ -227,11 +243,14 @@ var (
 func bulkItemError(it bulkApprovalItem, err error) string {
 	var rule *errShiftRule
 	var perm errPermissionState
+	var status *service.ErrStatusChangeBlocked
 	switch {
 	case errors.As(err, &rule):
 		return rule.msg
 	case errors.As(err, &perm):
 		return string(perm)
+	case errors.As(err, &status):
+		return status.Reason
 	case errors.Is(err, service.ErrQuotaExceeded),
 		errors.Is(err, errLeaveRequestNotFound),
 		errors.Is(err, errLeaveRequestNotPending),
@@ -240,6 +259,7 @@ func bulkItemError(it bulkApprovalItem, err error) string {
 		errors.Is(err, errBulkInvalidID),
 		errors.Is(err, errBulkNotPending),
 		errors.Is(err, errBulkPermissionNotFound),
+		errors.Is(err, errStatusRequestNotFound),
 		errors.Is(err, errBulkUnknownKind):
 		return err.Error()
 	}

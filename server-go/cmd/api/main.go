@@ -250,6 +250,7 @@ func main() {
 	service.NewAmortizationPoster(pool, queries).Start(ctx)
 	overtimeHandler := handler.NewOvertimeHandler(pool, queries)
 	attendancePermissionHandler := handler.NewAttendancePermissionHandler(pool, queries)
+	attendanceStatusHandler := handler.NewAttendanceStatusHandler(pool, queries)
 	requestsHandler := handler.NewRequestsHandler(pool)
 	shiftHandler := handler.NewShiftHandler(pool, queries)
 	bulkApprovalHandler := handler.NewBulkApprovalHandler(pool, queries, leaveHandler, shiftHandler)
@@ -689,6 +690,18 @@ func main() {
 			r.Get("/api/hr/attendance/{id}/leave", attendanceHandler.LeaveCorrectionInfo)
 			r.Post("/api/hr/attendance/{id}/to-leave", attendanceHandler.MarkAsLeave)
 			r.Post("/api/hr/attendance/{id}/release-leave", attendanceHandler.ReleaseLeave)
+			// Ubah Status Kehadiran (attendance dashboard → Riwayat): an employee's
+			// recent days, and a status change — applied at once for the superuser,
+			// otherwise a request for Persetujuan.
+			r.Get("/api/hr/attendance/employees/{id}/history", attendanceStatusHandler.History)
+			r.Post("/api/hr/attendance-status-requests", attendanceStatusHandler.Create)
+			r.Post("/api/hr/attendance-status-requests/{id}/cancel", attendanceStatusHandler.Cancel)
+		})
+		// Attendance status change approval / rejection — manager only.
+		r.Group(func(r chi.Router) {
+			r.Use(appmiddleware.RequireManager)
+			r.Post("/api/hr/attendance-status-requests/{id}/approve", attendanceStatusHandler.Approve)
+			r.Post("/api/hr/attendance-status-requests/{id}/reject", attendanceStatusHandler.Reject)
 		})
 		// Attendance configuration & batch operations require HR access.
 		r.Group(func(r chi.Router) {

@@ -111,6 +111,26 @@ type AttendanceRecord struct {
 	IsLeaveSwap        bool               `json:"is_leave_swap"`
 }
 
+type AttendanceStatusRequest struct {
+	ID           pgtype.UUID        `json:"id"`
+	EmployeeID   pgtype.UUID        `json:"employee_id"`
+	Date         pgtype.Date        `json:"date"`
+	Kind         string             `json:"kind"`
+	ShiftID      pgtype.UUID        `json:"shift_id"`
+	PrevShiftID  pgtype.UUID        `json:"prev_shift_id"`
+	CheckIn      pgtype.Timestamptz `json:"check_in"`
+	CheckOut     pgtype.Timestamptz `json:"check_out"`
+	PrevStatus   string             `json:"prev_status"`
+	Reason       string             `json:"reason"`
+	Status       string             `json:"status"`
+	IsBackdated  bool               `json:"is_backdated"`
+	CreatedBy    pgtype.UUID        `json:"created_by"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	DecidedBy    pgtype.UUID        `json:"decided_by"`
+	DecidedAt    pgtype.Timestamptz `json:"decided_at"`
+	DecisionNote pgtype.Text        `json:"decision_note"`
+}
+
 // ARSIP (migrasi 094): klaim Tunjangan Kesehatan sudah dihapus dari aplikasi. Hanya untuk referensi.
 type BenefitClaim struct {
 	ID                  pgtype.UUID        `json:"id"`

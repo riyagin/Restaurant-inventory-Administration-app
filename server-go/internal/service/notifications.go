@@ -228,6 +228,7 @@ func approvalNotifications(ctx context.Context, pool *pgxpool.Pool) ([]Notificat
 		{"kasbon", "kasbons", "Kasbon menunggu persetujuan", "/hr/approvals"},
 		{"leave", "leave_requests", "Pengajuan libur menunggu persetujuan", "/hr/approvals"},
 		{"overtime", "overtime_requests", "Pengajuan lembur menunggu persetujuan", "/hr/approvals"},
+		{"attendance", "attendance_status_requests", "Perubahan status kehadiran menunggu persetujuan", "/hr/approvals"},
 	}
 	out := []Notification{}
 	for _, q := range queues {

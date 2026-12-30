@@ -3,15 +3,17 @@ import { Link } from 'react-router-dom';
 import {
   getAttendance, getBranches,
   setAttendanceHalfDay, clearAttendanceHalfDay,
-  markAttendanceNoPunch, clearAttendanceNoPunch,
+  clearAttendanceNoPunch,
   getAttendanceShiftOptions, setAttendanceServedShift, clearAttendanceServedShift,
-  getLeaveTypes, getAttendanceLeaveInfo, markAttendanceAsLeave, releaseAttendanceLeave,
+  getAttendanceLeaveInfo, releaseAttendanceLeave,
 } from '../../api';
 import { todayWIB, wibHHMM, wibRFC3339 } from '../../time';
 import { StatusChip, SourceBadge, fmtTime } from './AttendanceDashboard';
 import { ManualViolationModal } from './PerformanceDashboard';
 import { isBranchOperator } from '../../roles';
 import RowActions from '../../components/RowActions';
+import ToLeaveDialog from './ToLeaveDialog';
+import AttendanceStatusDialog from './AttendanceStatusDialog';
 
 // ── date helpers ──────────────────────────────────────────────────────────────
 
@@ -120,54 +122,6 @@ function HalfDayDialog({ record, onClose, onSaved }) {
   );
 }
 
-// ── mark present-without-scan dialog (forgot to check in & out) ──────────────
-
-function NoPunchDialog({ record, onClose, onSaved }) {
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState('');
-
-  const submit = async () => {
-    if (!note.trim()) { setErr('Catatan koreksi wajib diisi.'); return; }
-    setSaving(true); setErr('');
-    try {
-      await markAttendanceNoPunch(record.id, { note: note.trim() });
-      onSaved();
-    } catch (e) {
-      setErr(e?.response?.data?.error || 'Gagal menyimpan koreksi.');
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div className="card" style={{ maxWidth: '440px', width: '100%' }} onClick={e => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>Tandai Hadir Tanpa Absen</h3>
-        <p style={{ fontSize: '0.85rem', color: '#666', marginTop: '-0.4rem' }}>
-          {record.full_name} · {fmtDate(record.date)}
-        </p>
-        <div style={{ fontSize: '0.8rem', color: '#666' }}>
-          Karyawan hadir bekerja tetapi lupa absen masuk dan pulang. Hari ini akan dihitung
-          hadir (tanpa jam), dan poin evaluasi memakai kebijakan <em>tidak absen masuk &amp; pulang</em>.
-        </div>
-
-        <label style={labelStyle}>Catatan Koreksi <span style={{ color: '#c62828' }}>*</span></label>
-        <textarea value={note} onChange={e => setNote(e.target.value)} rows={3} style={{ width: '100%' }}
-          placeholder="Alasan koreksi (mis. hadir tapi mesin absen error)…" />
-
-        {err && <div style={{ color: '#c62828', fontSize: '0.82rem', marginTop: '0.5rem' }}>{err}</div>}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-          <button className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
-          <button className="btn btn-primary" onClick={submit} disabled={saving}>
-            {saving ? 'Menyimpan…' : 'Simpan'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── mark served-a-different-shift dialog (ganti shift) ──────────────────────
 
 const shiftHours = (s) => {
@@ -246,127 +200,6 @@ function ServedShiftDialog({ record, onClose, onSaved }) {
           <button className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
           <button className="btn btn-primary" onClick={submit} disabled={saving || !opts}>
             {saving ? 'Menyimpan…' : 'Simpan'}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Alpa → Libur: an unrecorded day off, keyed in after the fact ────────────
-
-function ToLeaveDialog({ record, onClose, onSaved }) {
-  const [types, setTypes] = useState(null);
-  const [info, setInfo] = useState(null);
-  const [typeId, setTypeId] = useState('');
-  const [doctorNote, setDoctorNote] = useState(false);
-  const [note, setNote] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState('');
-  // Set when the server reports the allowance used up: { can_override, shortfalls }.
-  const [overQuota, setOverQuota] = useState(null);
-
-  useEffect(() => {
-    getLeaveTypes({ active: 1 }).then(r => setTypes(r.data || [])).catch(() => setTypes([]));
-    getAttendanceLeaveInfo(record.id).then(r => setInfo(r.data)).catch(() => setInfo({}));
-  }, [record.id]);
-
-  const type = (types || []).find(t => t.id === typeId);
-  const backdated = record.date < todayStr();
-  // Cuti (uses the monthly allowance) is approved at once for everyone; other
-  // types only when the corrector may approve, else they wait in Persetujuan.
-  const waits = type && !type.uses_quota && info && !info.can_approve;
-
-  const submit = async () => {
-    if (!typeId) { setErr('Pilih jenis libur.'); return; }
-    if (!note.trim()) { setErr('Catatan koreksi wajib diisi.'); return; }
-    setSaving(true); setErr('');
-    try {
-      const r = await markAttendanceAsLeave(record.id, {
-        leave_type_id: typeId, note: note.trim(), has_doctor_note: doctorNote,
-        confirm_over_quota: !!overQuota?.can_override,
-      });
-      onSaved(r.data?.approved, (r.data?.over_quota || []).length > 0);
-    } catch (e) {
-      const d = e?.response?.data;
-      if (d?.code === 'quota_exceeded') {
-        setOverQuota({ can_override: !!d.can_override, shortfalls: d.shortfalls || [] });
-        setErr(d.can_override ? '' : d.error);
-      } else {
-        setErr(d?.error || 'Gagal menyimpan koreksi libur.');
-      }
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div className="card" style={{ maxWidth: '460px', width: '100%' }} onClick={e => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>Ubah Alpa ke Libur</h3>
-        <p style={{ fontSize: '0.85rem', color: '#666', marginTop: '-0.4rem' }}>
-          {record.full_name} · {fmtDate(record.date)}
-        </p>
-        <div style={{ fontSize: '0.8rem', color: '#666' }}>
-          Karyawan ternyata libur pada hari ini tetapi belum tercatat. Dibuat sebagai pengajuan libur satu hari,
-          sehingga jatah libur bulanan, evaluasi dan Rencana Tenaga Kerja ikut diperbarui.
-        </div>
-        {info?.request && (
-          <div style={{ ...warnStyle, marginTop: '0.6rem' }}>
-            Sudah ada pengajuan {info.request.leave_type_name} ({info.request.status === 'pending' ? 'menunggu persetujuan' : info.request.status})
-            {' '}{fmtDate(info.request.start_date)} – {fmtDate(info.request.end_date)}. Putuskan pengajuan itu di Persetujuan.
-          </div>
-        )}
-
-        <label style={labelStyle}>Jenis Libur <span style={{ color: '#c62828' }}>*</span></label>
-        <select value={typeId} onChange={e => { setTypeId(e.target.value); setDoctorNote(false); setOverQuota(null); setErr(""); }} style={{ width: '100%' }} disabled={!types}>
-          <option value="">{types ? '— Pilih jenis libur —' : 'Memuat…'}</option>
-          {(types || []).map(t => (
-            <option key={t.id} value={t.id}>{t.name}{t.uses_quota ? ' (jatah bulanan)' : ''}</option>
-          ))}
-        </select>
-        {type?.requires_doctor_note && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem', marginTop: '0.5rem' }}>
-            <input type="checkbox" checked={doctorNote} onChange={e => setDoctorNote(e.target.checked)} />
-            Ada surat dokter
-          </label>
-        )}
-        {type?.uses_quota && (
-          <div style={hintStyle}>Memakai jatah libur bulanan (Sabtu/Minggu = 2 hari). Bila jatah tidak cukup, dapat disimpan melebihi jatah dengan konfirmasi selama periode gaji belum ditutup.</div>
-        )}
-        {waits && (
-          <div style={hintStyle}>Jenis ini perlu persetujuan manajer — hari tetap Alpa sampai pengajuannya disetujui.</div>
-        )}
-        {backdated && (
-          <div style={{ ...warnStyle, marginTop: '0.6rem' }}>
-            Tanggal sudah lewat: tercatat sebagai pengajuan <strong>MUNDUR TANGGAL</strong>. Slip gaji yang sudah dibuat
-            untuk periode ini perlu dibuat ulang.
-          </div>
-        )}
-
-        <label style={labelStyle}>Catatan Koreksi <span style={{ color: '#c62828' }}>*</span></label>
-        <textarea value={note} onChange={e => setNote(e.target.value)} rows={3} style={{ width: '100%' }}
-          placeholder="Mis. libur sudah izin ke manajer, lupa dicatat…" />
-
-        {overQuota?.can_override && (
-          <div style={{ ...warnStyle, marginTop: '0.6rem' }}>
-            <strong>Karyawan tidak punya sisa jatah libur.</strong>
-            {overQuota.shortfalls.map(s => (
-              <div key={s.month}>
-                Periode {fmtDate(s.period_start)} – {fmtDate(s.period_end)}: sisa {Math.max(s.quota_days - s.used_days, 0)} hari,
-                dibutuhkan {s.needed_days} hari → melebihi jatah {s.over_days} hari.
-              </div>
-            ))}
-            Koreksi tetap dapat disimpan agar data sesuai kejadian di lapangan. Kelebihan dicatat di log dan dinilai saat
-            evaluasi (jumlah hari masuk, sisa jatah tidak diuangkan). Bila ini tukar hari libur, batalkan juga libur
-            di tanggal semula (Batalkan Libur (Masuk Kerja)) agar jatah kembali seimbang.
-          </div>
-        )}
-        {err && <div style={{ color: '#c62828', fontSize: '0.82rem', marginTop: '0.5rem' }}>{err}</div>}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-          <button className="btn btn-secondary" onClick={onClose} disabled={saving}>Batal</button>
-          <button className="btn btn-primary" onClick={submit} disabled={saving || !types || !!info?.request || (overQuota && !overQuota.can_override)}>
-            {saving ? 'Menyimpan…' : overQuota?.can_override ? 'Simpan Melebihi Jatah' : 'Simpan'}
           </button>
         </div>
       </div>
@@ -483,7 +316,7 @@ export default function AttendanceCorrections() {
   const [loading, setLoading]     = useState(false);
   const [msg, setMsg]             = useState('');
   const [dialogRec, setDialogRec] = useState(null);   // half-day dialog
-  const [noPunchRec, setNoPunchRec] = useState(null); // present-no-punch dialog
+  const [historyRec, setHistoryRec] = useState(null); // Riwayat / Ubah Status dialog
   const [servedRec, setServedRec] = useState(null);   // served-shift (ganti shift) dialog
   const [toLeaveRec, setToLeaveRec] = useState(null); // Alpa → Libur dialog
   const [releaseRec, setReleaseRec] = useState(null); // Libur → Masuk kerja dialog
@@ -517,7 +350,6 @@ export default function AttendanceCorrections() {
   const goToPage = (p) => { setPage(p); load(p); };
 
   const onSaved = () => { setDialogRec(null); setMsg('Koreksi setengah hari disimpan.'); load(); };
-  const onNoPunchSaved = () => { setNoPunchRec(null); setMsg('Koreksi hadir tanpa absen disimpan.'); load(); };
   const onServedSaved = () => { setServedRec(null); setMsg('Koreksi ganti shift disimpan — kehadiran dinyatakan sesuai.'); load(); };
   const onToLeaveSaved = (approved, overQuota) => {
     setToLeaveRec(null);
@@ -565,15 +397,18 @@ export default function AttendanceCorrections() {
       </div>
 
       <p style={{ color: '#666', fontSize: '0.88rem', marginTop: '-0.5rem', maxWidth: '820px' }}>
-        Koreksi manual tanpa persetujuan. Tandai <strong>setengah hari</strong> (datang siang / pulang
-        awal) — gaji dipotong sesuai jam kerja yang hilang dan poin evaluasi memakai kebijakan setengah
-        hari. Atau tandai karyawan yang hadir tetapi <strong>lupa absen masuk &amp; pulang</strong>
-        (pilih status <em>Absen</em> untuk menemukannya). Tandai <strong>ganti shift</strong> bila karyawan
-        menjalani shift lain dari jadwal dengan sepengetahuan manajer — kehadiran dinyatakan sesuai, tanpa sanksi.
-        Perubahan libur setelah tanggalnya: <strong>Ubah ke Libur</strong> untuk hari Alpa yang ternyata libur,
-        dan <strong>Batalkan Libur (Masuk Kerja)</strong> bila karyawan tetap masuk di hari yang direncanakan libur
-        (pilih status <em>Libur</em>). Jatah libur dan Rencana Tenaga Kerja ikut diperbarui.
+        Untuk hari yang <strong>ada datanya tetapi bermasalah</strong>. Tandai <strong>setengah hari</strong>
+        (datang siang / pulang awal) — gaji dipotong sesuai jam kerja yang hilang dan poin evaluasi memakai
+        kebijakan setengah hari. Tandai <strong>ganti shift</strong> bila karyawan menjalani shift lain dari jadwal
+        dengan sepengetahuan manajer — kehadiran dinyatakan sesuai, tanpa sanksi. Perubahan libur setelah
+        tanggalnya: <strong>Ubah ke Libur</strong> untuk hari Alpa yang ternyata libur, dan <strong>Batalkan Libur
+        (Masuk Kerja)</strong> bila karyawan tetap masuk di hari yang direncanakan libur (pilih status <em>Libur</em>).
       </p>
+      <div style={{ background: '#eef4ff', color: '#1e3a8a', padding: '0.55rem 0.8rem', borderRadius: 6, fontSize: '0.84rem', maxWidth: '820px', marginBottom: '1rem' }}>
+        Hari <strong>tanpa data absen</strong> (Alpa, lupa absen, hadir / terlambat tapi tidak tercatat, shift belum
+        dijadwalkan) diubah lewat <strong>Riwayat / Ubah Status</strong> — dari menu aksi baris Alpa di sini, atau dari
+        kartu karyawan di <Link to="/hr/attendance">Absensi</Link>. Superuser langsung diterapkan; selain itu melalui Persetujuan.
+      </div>
 
       <div className="card" style={{ marginBottom: '1rem' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'flex-end' }}>
@@ -697,7 +532,6 @@ export default function AttendanceCorrections() {
                   <RowActions label={`Aksi untuk ${r.full_name || 'catatan ini'}`} disabled={busyId === r.id} items={[
                     (r.served_shift_id || r.is_half_day || r.is_no_punch)
                       ? { label: 'Batalkan Koreksi', onClick: () => handleClear(r) }
-                      : r.status === 'absent' ? { label: 'Tandai Hadir (Lupa Absen)', onClick: () => setNoPunchRec(r) }
                       : r.status === 'present' ? { label: 'Tandai Setengah Hari', onClick: () => setDialogRec(r) }
                       : null,
                     !r.served_shift_id && (r.status === 'present' || r.status === 'absent') && {
@@ -711,6 +545,11 @@ export default function AttendanceCorrections() {
                     r.status === 'leave' && {
                       label: 'Batalkan Libur (Masuk Kerja)', onClick: () => setReleaseRec(r),
                       title: 'Libur sudah direncanakan, tetapi karyawan tetap masuk',
+                    },
+                    {
+                      label: r.status === 'absent' ? 'Riwayat / Ubah Status…' : 'Riwayat Kehadiran…',
+                      onClick: () => setHistoryRec(r),
+                      title: 'Riwayat 30 hari; ubah status hari tanpa data absen (Hadir / Terlambat / Hadir Tanpa Absen / Alpa / shift)',
                     },
                     !operator && { label: '+ Pelanggaran', onClick: () => setPenaltyRec(r) },
                   ]} />
@@ -745,8 +584,11 @@ export default function AttendanceCorrections() {
       {dialogRec && (
         <HalfDayDialog record={dialogRec} onClose={() => setDialogRec(null)} onSaved={onSaved} />
       )}
-      {noPunchRec && (
-        <NoPunchDialog record={noPunchRec} onClose={() => setNoPunchRec(null)} onSaved={onNoPunchSaved} />
+      {historyRec && (
+        <AttendanceStatusDialog
+          employee={{ id: historyRec.employee_id, full_name: historyRec.full_name, employee_code: historyRec.employee_code, face_photo_path: historyRec.face_photo_path }}
+          onClose={() => setHistoryRec(null)}
+          onChanged={() => load()} />
       )}
       {servedRec && (
         <ServedShiftDialog record={servedRec} onClose={() => setServedRec(null)} onSaved={onServedSaved} />

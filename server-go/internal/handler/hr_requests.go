@@ -31,7 +31,8 @@ func NewRequestsHandler(pool *pgxpool.Pool) *RequestsHandler {
 //	type, id, employee_id, date, end_date, status, is_backdated, reason,
 //	created_at, leave_type_name, is_paid, day_count, hours, permit_type,
 //	shift_name, shift_code, prev_shift_name, prev_shift_code, division_name,
-//	requested_by, search_extra
+//	requested_by, search_extra, att_kind, att_check_in, att_check_out,
+//	att_prev_status
 //
 // search_extra is the type-specific text the search box should also match
 // (leave type, permit label, shift names).
@@ -42,7 +43,9 @@ SELECT 'leave'::text AS type, lr.id, lr.employee_id, lr.start_date AS date, lr.e
        lt.name AS leave_type_name, lt.is_paid, lr.day_count, NULL::float8 AS hours,
        NULL::text AS permit_type, NULL::text AS shift_name, NULL::text AS shift_code,
        NULL::text AS prev_shift_name, NULL::text AS prev_shift_code,
-       NULL::text AS division_name, NULL::text AS requested_by, lt.name AS search_extra
+       NULL::text AS division_name, NULL::text AS requested_by, lt.name AS search_extra,
+       NULL::text AS att_kind, NULL::text AS att_check_in, NULL::text AS att_check_out,
+       NULL::text AS att_prev_status
 FROM leave_requests lr
 JOIN leave_types lt ON lt.id = lr.leave_type_id`,
 
@@ -51,7 +54,7 @@ SELECT 'overtime'::text, o.id, o.employee_id, o.date, o.date,
        o.status, false, COALESCE(o.reason, ''), o.created_at,
        NULL::text, NULL::bool, NULL::int, o.hours::float8,
        NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
-       NULL::text, NULL::text, ''::text
+       NULL::text, NULL::text, ''::text, NULL::text, NULL::text, NULL::text, NULL::text
 FROM overtime_requests o`,
 
 	"permission": `
@@ -62,7 +65,7 @@ SELECT 'permission'::text, p.id, p.employee_id, p.date, p.date,
        NULL::text, NULL::text,
        CASE p.type WHEN 'late_arrival' THEN 'Izin Masuk Siang'
                    WHEN 'early_departure' THEN 'Izin Pulang Awal'
-                   WHEN 'off_site' THEN 'Dinas Luar' ELSE '' END
+                   WHEN 'off_site' THEN 'Dinas Luar' ELSE '' END, NULL::text, NULL::text, NULL::text, NULL::text
 FROM attendance_permissions p`,
 
 	"shift": `
@@ -71,7 +74,7 @@ SELECT 'shift'::text, cr.id, cr.employee_id, cr.date, cr.date,
        NULL::text, NULL::bool, NULL::int, NULL::float8,
        NULL::text, sd.name, sd.code, ps.name, ps.code,
        COALESCE(d.name, hd.name), u.username,
-       concat_ws(' ', sd.name, sd.code, ps.name, ps.code)
+       concat_ws(' ', sd.name, sd.code, ps.name, ps.code), NULL::text, NULL::text, NULL::text, NULL::text
 FROM shift_change_requests cr
 JOIN employees se ON se.id = cr.employee_id
 LEFT JOIN shift_definitions sd ON sd.id = cr.shift_id
@@ -79,21 +82,40 @@ LEFT JOIN shift_definitions ps ON ps.id = cr.prev_shift_id
 LEFT JOIN divisions d ON d.id = cr.division_id
 LEFT JOIN divisions hd ON hd.id = se.division_id
 LEFT JOIN users u ON u.id = cr.requested_by`,
+
+	// Ubah Status Kehadiran (attendance_status_requests, migration 101).
+	"attendance": `
+SELECT 'attendance'::text, a.id, a.employee_id, a.date, a.date,
+       a.status, a.is_backdated, a.reason, a.created_at,
+       NULL::text, NULL::bool, NULL::int, NULL::float8,
+       NULL::text, sd.name, sd.code, ps.name, ps.code,
+       NULL::text, au.username,
+       CASE a.kind WHEN 'present' THEN 'Hadir' WHEN 'late' THEN 'Terlambat'
+                   WHEN 'no_punch' THEN 'Hadir Tanpa Absen' WHEN 'shift' THEN 'Atur Shift'
+                   ELSE 'Alpa' END || COALESCE(' ' || sd.name || ' ' || sd.code, ''),
+       a.kind,
+       to_char(a.check_in AT TIME ZONE 'Asia/Jakarta', 'HH24:MI'),
+       to_char(a.check_out AT TIME ZONE 'Asia/Jakarta', 'HH24:MI'),
+       a.prev_status
+FROM attendance_status_requests a
+LEFT JOIN shift_definitions sd ON sd.id = a.shift_id
+LEFT JOIN shift_definitions ps ON ps.id = a.prev_shift_id
+LEFT JOIN users au ON au.id = a.created_by`,
 }
 
-var requestTypeOrder = []string{"leave", "overtime", "permission", "shift"}
+var requestTypeOrder = []string{"leave", "overtime", "permission", "shift", "attendance"}
 
 type requestRow struct {
-	Type                string   `json:"type"`
-	ID                  string   `json:"id"`
-	EmployeeID          string   `json:"employee_id"`
-	EmployeeName        string   `json:"employee_name"`
-	EmployeeCode        string   `json:"employee_code"`
-	PhotoPath           *string  `json:"photo_path"`
-	FacePhotoPath       *string  `json:"face_photo_path"`
+	Type          string  `json:"type"`
+	ID            string  `json:"id"`
+	EmployeeID    string  `json:"employee_id"`
+	EmployeeName  string  `json:"employee_name"`
+	EmployeeCode  string  `json:"employee_code"`
+	PhotoPath     *string `json:"photo_path"`
+	FacePhotoPath *string `json:"face_photo_path"`
 	// The employee's running performance score this month (100 until
 	// evaluated), shown to the approver for reference.
-	CurrentScore int `json:"current_score"`
+	CurrentScore        int      `json:"current_score"`
 	BranchID            *string  `json:"branch_id"`
 	BranchName          *string  `json:"branch_name"`
 	Date                string   `json:"date"`
@@ -114,12 +136,18 @@ type requestRow struct {
 	PrevShiftCode       *string  `json:"prev_shift_code,omitempty"`
 	DivisionName        *string  `json:"division_name,omitempty"`
 	RequestedByUsername *string  `json:"requested_by_username,omitempty"`
-	Expired             bool     `json:"expired"`
+	// Ubah Status Kehadiran: target kind, times (HH:MM WIB) and the day's
+	// status when filed ('' = no record).
+	AttKind       *string `json:"att_kind,omitempty"`
+	AttCheckIn    *string `json:"att_check_in,omitempty"`
+	AttCheckOut   *string `json:"att_check_out,omitempty"`
+	AttPrevStatus *string `json:"att_prev_status,omitempty"`
+	Expired       bool    `json:"expired"`
 }
 
 // List — GET /api/hr/requests
 //
-//	types=leave,overtime,permission,shift  (CSV; default all)
+//	types=leave,overtime,permission,shift,attendance  (CSV; default all)
 //	status=pending|approved|rejected|cancelled|superseded  (default any)
 //	branch_id=<uuid>   month=YYYY-MM   q=<search>
 //	sort=asc|desc (by date, default desc)   page=1   limit=25 (max 100)
@@ -208,7 +236,7 @@ func (h *RequestsHandler) List(w http.ResponseWriter, r *http.Request) {
 	from := "FROM (" + strings.Join(parts, "\nUNION ALL\n") + `) r(type, id, employee_id, date, end_date,
   status, is_backdated, reason, created_at, leave_type_name, is_paid, day_count, hours,
   permit_type, shift_name, shift_code, prev_shift_name, prev_shift_code, division_name,
-  requested_by, search_extra)
+  requested_by, search_extra, att_kind, att_check_in, att_check_out, att_prev_status)
 JOIN employees e ON e.id = r.employee_id
 LEFT JOIN branches b ON b.id = e.branch_id`
 	where := ""
@@ -240,7 +268,8 @@ SELECT r.type, r.id::text, r.employee_id::text, e.full_name, e.employee_code,
        to_char(r.created_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'),
        r.leave_type_name, r.is_paid, r.day_count, r.hours, r.permit_type,
        r.shift_name, r.shift_code, r.prev_shift_name, r.prev_shift_code,
-       r.division_name, r.requested_by
+       r.division_name, r.requested_by,
+       r.att_kind, r.att_check_in, r.att_check_out, r.att_prev_status
 %s%s
 ORDER BY r.date %s, r.created_at %s, r.id
 LIMIT $%d OFFSET $%d`, len(args)+3, from, where, dir, dir, len(args)+1, len(args)+2)
@@ -261,7 +290,8 @@ LIMIT $%d OFFSET $%d`, len(args)+3, from, where, dir, dir, len(args)+1, len(args
 			&x.PhotoPath, &x.FacePhotoPath, &x.CurrentScore, &x.BranchID, &x.BranchName, &d, &ed, &x.Status, &x.IsBackdated, &x.Reason, &x.CreatedAt,
 			&x.LeaveTypeName, &x.IsPaid, &x.DayCount, &x.Hours, &x.PermitType,
 			&x.ShiftName, &x.ShiftCode, &x.PrevShiftName, &x.PrevShiftCode,
-			&x.DivisionName, &x.RequestedByUsername); err != nil {
+			&x.DivisionName, &x.RequestedByUsername,
+			&x.AttKind, &x.AttCheckIn, &x.AttCheckOut, &x.AttPrevStatus); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal membaca pengajuan")
 			return
 		}

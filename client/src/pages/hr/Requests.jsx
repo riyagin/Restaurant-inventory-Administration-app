@@ -3,6 +3,7 @@ import {
   getHRRequests, getLeaveTypes,
   createOvertimeRequest, cancelOvertimeRequest,
   createAttendancePermission, cancelAttendancePermission,
+  cancelAttendanceStatusRequest,
   getBranches,
 } from '../../api';
 import Pagination from '../../components/Pagination';
@@ -26,6 +27,7 @@ const TYPE_META = {
   leave:    { label: 'Libur',   bg: '#e3f2fd', color: '#1565c0' },
   overtime: { label: 'Lembur', bg: '#fff3e0', color: '#b45309' },
   permission: { label: 'Izin', bg: '#e0f2f1', color: '#00695c' },
+  attendance: { label: 'Status Absen', bg: '#fce4ec', color: '#ad1457' },
 };
 
 // Attendance permits. Once approved they change how the day is judged.
@@ -70,7 +72,7 @@ export default function Requests() {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     const params = {
-      types: filters.type || 'leave,overtime,permission',
+      types: filters.type || 'leave,overtime,permission,attendance',
       sort: 'desc', page, limit: PAGE_SIZE,
     };
     if (filters.status) params.status = filters.status;
@@ -98,6 +100,7 @@ export default function Requests() {
     const fn = {
       leave: (id, n) => cancelLeave(id, n, cancelFrom),
       overtime: cancelOvertimeRequest, permission: cancelAttendancePermission,
+      attendance: cancelAttendanceStatusRequest,
     }[t.type];
     const r = await fn(t.id, note);
     if (r === null) return false; // backed out of the backdate prompt
@@ -131,6 +134,7 @@ export default function Requests() {
           <option value="leave">Libur</option>
           <option value="overtime">Lembur</option>
           <option value="permission">Izin</option>
+          <option value="attendance">Ubah status kehadiran</option>
         </select>
         <select value={filters.status} onChange={e => setFilters({ ...filters, status: e.target.value })} style={{ ...inp, width: 'auto', margin: 0 }}>
           <option value="">Semua status</option>
@@ -173,7 +177,8 @@ export default function Requests() {
                 <td style={{ textAlign: 'center' }}>{r.detail}</td>
                 <td><StatusChip status={r.status} /></td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {(r.status === 'pending' || r.status === 'approved') && (
+                  {/* An applied status change is undone by a new change, not a cancel. */}
+                  {(r.status === 'pending' || (r.status === 'approved' && r.type !== 'attendance')) && (
                     <button className="btn btn-sm btn-link" onClick={() => setCancelTarget(r)}>Batalkan</button>
                   )}
                 </td>

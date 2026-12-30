@@ -7,6 +7,7 @@ import AttendanceGrid from './AttendanceGrid';
 import { LEAVE_SWAP_META } from './attendanceStatus';
 import AttendanceRoster from './AttendanceRoster';
 import PersonAvatar from '../../components/PersonAvatar';
+import AttendanceStatusDialog, { HistoryButton } from './AttendanceStatusDialog';
 
 // ── branch colour palette ─────────────────────────────────────────────────────
 
@@ -127,7 +128,7 @@ const todayStr = () => todayWIB();
 
 // ── card ──────────────────────────────────────────────────────────────────────
 
-function EmployeeCard({ r, branchColor }) {
+function EmployeeCard({ r, branchColor, onHistory }) {
   const sm = STATUS_META[r.status] || STATUS_META.absent;
   const bc = branchColor || BRANCH_PALETTE[0];
   const checkIn  = fmtTime(r.check_in);
@@ -204,6 +205,12 @@ function EmployeeCard({ r, branchColor }) {
         </div>
 
         <AnomalyChips record={r} />
+
+        {onHistory && (
+          <div style={{ marginTop: 'auto', paddingTop: '0.5rem', display: 'flex', justifyContent: 'flex-end' }}>
+            <HistoryButton onClick={() => onHistory(r)} emphasis={r.status === 'absent'} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -286,6 +293,10 @@ export default function AttendanceDashboard() {
   // and reconciling marks absences org-wide — neither control applies.
   const operator = isBranchOperator();
   const [msg, setMsg]             = useState('');
+  const [historyEmp, setHistoryEmp] = useState(null); // Riwayat Kehadiran dialog
+  const openHistory = (r) => setHistoryEmp({
+    id: r.employee_id, full_name: r.full_name, employee_code: r.employee_code, face_photo_path: r.face_photo_path,
+  });
 
   useEffect(() => {
     getBranches().then(r => setBranches(r.data || [])).catch(() => {});
@@ -363,7 +374,7 @@ export default function AttendanceDashboard() {
       {view === 'grid' && <AttendanceGrid />}
 
       {/* ── per shift / division (who has not arrived) ── */}
-      {view === 'roster' && <AttendanceRoster />}
+      {view === 'roster' && <AttendanceRoster onHistory={openHistory} />}
 
       {/* ── daily view ── */}
       {view === 'daily' && <>
@@ -472,12 +483,17 @@ export default function AttendanceDashboard() {
           gap: '0.75rem',
         }}>
           {visibleRows.map(r => (
-            <EmployeeCard key={r.id} r={r} branchColor={branchColorMap.get(r.branch_name)} />
+            <EmployeeCard key={r.id} r={r} branchColor={branchColorMap.get(r.branch_name)} onHistory={openHistory} />
           ))}
         </div>
       )}
 
       </> /* end daily view */}
+
+      {historyEmp && (
+        <AttendanceStatusDialog employee={historyEmp} onClose={() => setHistoryEmp(null)}
+          onChanged={() => { if (view === 'daily') load(); }} />
+      )}
     </>
   );
 }

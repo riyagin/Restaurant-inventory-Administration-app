@@ -5,6 +5,7 @@ import {
   approveOvertimeRequest, rejectOvertimeRequest,
   approveShiftChange, rejectShiftChange,
   approveAttendancePermission, rejectAttendancePermission,
+  approveAttendanceStatusRequest, rejectAttendanceStatusRequest,
   getBranches, previewBulkApproval, runBulkApproval,
 } from '../../api';
 import { canApprove } from '../../roles';
@@ -23,6 +24,7 @@ const TYPE_META = {
   overtime: { label: 'Lembur', bg: '#fff3e0', color: '#b45309' },
   shift:    { label: 'Shift',  bg: '#ede9fe', color: '#6d28d9' },
   permission: { label: 'Izin', bg: '#e0f2f1', color: '#00695c' },
+  attendance: { label: 'Status Absen', bg: '#fce4ec', color: '#ad1457' },
 };
 
 const isManager = () => canApprove();
@@ -36,8 +38,8 @@ function TypeBadge({ type }) {
 // change is always about today's roster; once the day has passed it is
 // `expired` and can only be rejected (the server refuses to approve it).
 
-const APPROVE_FNS = { leave: approveLeave, overtime: approveOvertimeRequest, shift: approveShiftChange, permission: approveAttendancePermission };
-const REJECT_FNS = { leave: rejectLeaveRequest, overtime: rejectOvertimeRequest, shift: rejectShiftChange, permission: rejectAttendancePermission };
+const APPROVE_FNS = { leave: approveLeave, overtime: approveOvertimeRequest, shift: approveShiftChange, permission: approveAttendancePermission, attendance: approveAttendanceStatusRequest };
+const REJECT_FNS = { leave: rejectLeaveRequest, overtime: rejectOvertimeRequest, shift: rejectShiftChange, permission: rejectAttendancePermission, attendance: rejectAttendanceStatusRequest };
 
 const OUTCOME = {
   approved: { label: 'Disetujui', bg: '#dcfce7', color: '#166534', flash: '#bbf7d0' },
@@ -82,7 +84,7 @@ function EmployeeCell({ r }) {
 // One request as a card: photo on top, the facts, and the two decisions at the
 // bottom. On a phone a card fills most of the screen (see .approval-card in App.css).
 function RequestCard({ r, manager, onDecide, done }) {
-  const showReason = r.reason && (r.type === 'leave' || r.type === 'shift');
+  const showReason = r.reason && (r.type === 'leave' || r.type === 'shift' || r.type === 'attendance');
   return (
     <article className={`approval-card${done ? ' approval-card-done' : ''}${done?.fresh ? ' approval-card-fresh' : ''}`}
       style={done ? { '--flash': OUTCOME[done.status].flash } : undefined}>
@@ -207,7 +209,7 @@ export default function Approvals() {
           {doneCount.rejected > 0 && <> · <span style={{ color: OUTCOME.rejected.color }}>{doneCount.rejected} ditolak</span></>}
         </span>
       </div>
-      <p style={{ color: '#667', marginTop: 0, fontSize: '0.88rem' }}>Pengajuan libur, lembur, izin, dan perubahan shift hari ini yang menunggu keputusan manajer.</p>
+      <p style={{ color: '#667', marginTop: 0, fontSize: '0.88rem' }}>Pengajuan libur, lembur, izin, perubahan shift hari ini, dan perubahan status kehadiran yang menunggu keputusan manajer.</p>
 
       {!manager && (
         <div style={{ background: '#fff8e1', color: '#a06800', padding: '0.6rem 0.9rem', borderRadius: 8, marginBottom: '1rem', fontSize: '0.88rem' }}>
@@ -224,6 +226,7 @@ export default function Approvals() {
           <option value="overtime">Lembur</option>
           <option value="shift">Perubahan shift</option>
           <option value="permission">Izin (masuk siang / pulang awal / dinas luar)</option>
+          <option value="attendance">Ubah status kehadiran</option>
         </select>
         <select value={filters.branch_id} onChange={e => setFilters({ ...filters, branch_id: e.target.value })} style={{ ...inp, width: 'auto', margin: 0 }}>
           <option value="">Semua cabang</option>
@@ -278,7 +281,7 @@ export default function Approvals() {
                 <td><EmployeeCell r={r} /></td>
                 <td style={{ fontSize: '0.88rem', color: '#445' }}>
                   {r.subtitle}<BackdatedBadge request={r} />
-                  {r.type === 'shift' && r.reason && <div style={{ fontSize: '0.78rem', color: '#889' }}>Alasan: {r.reason}</div>}
+                  {(r.type === 'shift' || r.type === 'attendance') && r.reason && <div style={{ fontSize: '0.78rem', color: '#889' }}>Alasan: {r.reason}</div>}
                   {r.expired && <div style={{ fontSize: '0.78rem', color: '#b91c1c' }}>Tanggal sudah lewat — hanya dapat ditolak</div>}
                 </td>
                 <td style={{ whiteSpace: 'nowrap', fontSize: '0.88rem' }}>{r.periodLabel}</td>

@@ -5,7 +5,11 @@ import { useEffect, useState } from 'react';
 
 export const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }) : '-';
 
-const KEY_PREFIX = { leave: 'leave', overtime: 'ot', shift: 'shift', permission: 'perm' };
+const KEY_PREFIX = { leave: 'leave', overtime: 'ot', shift: 'shift', permission: 'perm', attendance: 'att' };
+
+// Ubah Status Kehadiran: the requested kind, and the day's status when filed.
+const ATT_KIND_LABEL = { present: 'Hadir', late: 'Terlambat', no_punch: 'Hadir Tanpa Absen', absent: 'Alpa', shift: 'Atur Shift' };
+const ATT_PREV_LABEL = { present: 'Hadir', absent: 'Alpa', holiday: 'Libur Nasional', leave: 'Libur' };
 export const rowKey = (type, id) => `${KEY_PREFIX[type]}-${id}`;
 
 export const PAGE_SIZE = 25;
@@ -46,6 +50,18 @@ export function normRequest(r) {
           + (r.division_name ? ` · ${r.division_name}` : '')
           + (r.requested_by_username ? ` · oleh ${r.requested_by_username}` : ''),
         expired: r.expired,
+      };
+    }
+    case 'attendance': {
+      const times = r.att_check_in ? ` ${r.att_check_in}${r.att_check_out ? `–${r.att_check_out}` : ''}` : '';
+      const shift = r.shift_name
+        ? ` · shift ${r.prev_shift_name ? `${r.prev_shift_name} → ` : ''}${r.shift_name} (${r.shift_code})`
+        : '';
+      return {
+        ...base,
+        detail: ATT_KIND_LABEL[r.att_kind] || r.att_kind,
+        subtitle: `${ATT_PREV_LABEL[r.att_prev_status] || 'Tidak ada catatan'} → ${ATT_KIND_LABEL[r.att_kind] || r.att_kind}${times}${shift}`
+          + (r.requested_by_username ? ` · oleh ${r.requested_by_username}` : ''),
       };
     }
     default:

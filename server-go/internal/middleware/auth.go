@@ -249,6 +249,11 @@ var branchOperatorRoutes = []string{
 	"GET /api/hr/attendance/*/leave",
 	"POST /api/hr/attendance/*/to-leave",
 	"POST /api/hr/attendance/*/release-leave",
+	// Ubah Status Kehadiran: history + filing / withdrawing a change (approval
+	// stays with the manager).
+	"GET /api/hr/attendance/employees/*/history",
+	"POST /api/hr/attendance-status-requests",
+	"POST /api/hr/attendance-status-requests/*/cancel",
 	// Leave (cuti / izin) requests.
 	"GET /api/hr/leave-types",
 	"GET /api/hr/leave-requests",

@@ -654,6 +654,17 @@ export const createAttendancePermission  = (data) => api.post('/hr/attendance-pe
 export const approveAttendancePermission = (id, note) => api.post(`/hr/attendance-permissions/${id}/approve`, { note });
 export const rejectAttendancePermission  = (id, note) => api.post(`/hr/attendance-permissions/${id}/reject`, { note });
 export const cancelAttendancePermission  = (id, note) => api.post(`/hr/attendance-permissions/${id}/cancel`, { note });
+
+// Ubah Status Kehadiran (attendance dashboard → Riwayat): an employee's 30 days
+// ending `to` (default today) with each day's editability + pending change, and
+// the change itself — applied at once for the superuser, else a request for
+// Persetujuan. kind: present | late | no_punch | absent | shift; check_in/out
+// are HH:MM (WIB); shift_id optional (required for kind 'shift').
+export const getAttendanceStatusHistory   = (employeeId, params) => api.get(`/hr/attendance/employees/${employeeId}/history`, { params });
+export const createAttendanceStatusRequest = (data) => api.post('/hr/attendance-status-requests', data);
+export const approveAttendanceStatusRequest = (id, note) => api.post(`/hr/attendance-status-requests/${id}/approve`, { note });
+export const rejectAttendanceStatusRequest  = (id, note) => api.post(`/hr/attendance-status-requests/${id}/reject`, { note });
+export const cancelAttendanceStatusRequest  = (id, note) => api.post(`/hr/attendance-status-requests/${id}/cancel`, { note });
 // Review of days far outside the shift (very late / very early without a permit)
 export const getAttendanceReviewSettings    = () => api.get('/hr/attendance/review-settings');
 export const updateAttendanceReviewSettings = (data) => api.put('/hr/attendance/review-settings', data);

@@ -38,6 +38,14 @@ type HistoryDay struct {
 	LeaveType         *string `json:"leave_type"`
 	// For an Alpha day: "quota" (paid from the leave allowance) or "unpaid".
 	Alpha *string `json:"alpha"`
+	// For HR screens (the kiosk ignores them): the record behind the day, the
+	// corrections it carries, and the shift's start / end (HH:MM, "" = none).
+	RecordID    *string `json:"record_id"`
+	ShiftID     *string `json:"shift_id"`
+	IsNoPunch   bool    `json:"is_no_punch"`
+	ServedShift bool    `json:"served_shift"`
+	ShiftStart  string  `json:"shift_start"`
+	ShiftEnd    string  `json:"shift_end"`
 }
 
 // HistorySummary totals the window.
@@ -88,6 +96,7 @@ func GetAttendanceHistory(ctx context.Context, conn db.DBTX, q *db.Queries, empl
 		       COALESCE(ar.is_early_leave, false), COALESCE(ar.early_leave_minutes, 0),
 		       COALESCE(ar.is_missing_checkout, false), COALESCE(ar.is_missing_checkin, false),
 		       COALESCE(ar.is_half_day, false), ar.excused_by,
+		       ar.id::text, COALESCE(ar.is_no_punch, false), ar.served_shift_id IS NOT NULL, sd.id::text,
 		       sd.name, sd.start1, sd.end1, sd.start2, sd.end2,
 		       lv.name,
 		       (SELECT p.time_source FROM attendance_punches p
@@ -120,12 +129,14 @@ func GetAttendanceHistory(ctx context.Context, conn db.DBTX, q *db.Queries, empl
 			checkIn, checkOut                 pgtype.Timestamptz
 			lateMin, earlyMin                 int32
 			shiftName, leaveType, inTS, outTS pgtype.Text
+			recordID, shiftID                 pgtype.Text
 			start1, end1, start2, end2        pgtype.Time
 			day                               HistoryDay
 		)
 		if err := rows.Scan(&d, &status, &checkIn, &checkOut, &inSrc, &outSrc,
 			&day.IsLate, &lateMin, &day.IsEarlyLeave, &earlyMin,
 			&day.IsMissingCheckout, &day.IsMissingCheckin, &day.IsHalfDay, &excused,
+			&recordID, &day.IsNoPunch, &day.ServedShift, &shiftID,
 			&shiftName, &start1, &end1, &start2, &end2, &leaveType, &inTS, &outTS); err != nil {
 			return nil, fmt.Errorf("attendance history scan: %w", err)
 		}
@@ -138,7 +149,13 @@ func GetAttendanceHistory(ctx context.Context, conn db.DBTX, q *db.Queries, empl
 		day.LateMinutes, day.EarlyLeaveMinutes = int(lateMin), int(earlyMin)
 		day.ExcusedBy = textPtr(excused)
 		day.LeaveType = textPtr(leaveType)
+		day.RecordID = textPtr(recordID)
+		day.ShiftID = textPtr(shiftID)
 		if shiftName.Valid {
+			day.ShiftStart, day.ShiftEnd = clock(start1), clock(end1)
+			if end2.Valid {
+				day.ShiftEnd = clock(end2)
+			}
 			s := fmt.Sprintf("%s %s–%s", shiftName.String, clock(start1), clock(end1))
 			if start2.Valid && end2.Valid {
 				s += fmt.Sprintf(" / %s–%s", clock(start2), clock(end2))

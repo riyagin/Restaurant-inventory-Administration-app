@@ -5,6 +5,7 @@ import { fmtTime, todayWIB } from '../../time';
 import { isBranchOperator } from '../../roles';
 import PersonAvatar from '../../components/PersonAvatar';
 import SearchBox from '../../components/SearchBox';
+import { HistoryButton } from './AttendanceStatusDialog';
 
 // "Per Shift / Divisi": the day's roster grouped by shift or by division, so HR
 // can see at a glance who has not arrived yet. Rows come from
@@ -69,7 +70,7 @@ function ArrivalPill({ arrival }) {
   return <span style={{ background: a.bg, color: a.color, padding: '0.1rem 0.5rem', borderRadius: 999, fontSize: '0.72rem', fontWeight: 700, whiteSpace: 'nowrap' }}>{a.label}</span>;
 }
 
-function RosterRow({ r, by }) {
+function RosterRow({ r, by, onHistory }) {
   const other = by === 'shift' ? r.division?.name : (r.shift ? `${r.shift.code} ${r.shift.start}–${r.shift.end}` : null);
   let detail;
   switch (r.arrival) {
@@ -106,11 +107,12 @@ function RosterRow({ r, by }) {
         </div>
       </div>
       <ArrivalPill arrival={r.arrival} />
+      {onHistory && <HistoryButton onClick={() => onHistory(r)} emphasis={r.arrival === 'not_arrived'} />}
     </div>
   );
 }
 
-function GroupCard({ g, by }) {
+function GroupCard({ g, by, onHistory }) {
   const missing = g.count.not_arrived || 0;
   const arrived = g.count.arrived || 0;
   return (
@@ -131,12 +133,12 @@ function GroupCard({ g, by }) {
           </span>
         )}
       </div>
-      {g.rows.map(r => <RosterRow key={r.employee_id} r={r} by={by} />)}
+      {g.rows.map(r => <RosterRow key={r.employee_id} r={r} by={by} onHistory={onHistory} />)}
     </div>
   );
 }
 
-export default function AttendanceRoster() {
+export default function AttendanceRoster({ onHistory }) {
   const operator = isBranchOperator();
   const [date, setDate] = useState(todayWIB());
   const [branchId, setBranchId] = useState('');
@@ -235,7 +237,7 @@ export default function AttendanceRoster() {
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))', gap: '0.75rem', alignItems: 'start' }}>
-          {groups.map(g => <GroupCard key={g.key} g={g} by={by} />)}
+          {groups.map(g => <GroupCard key={g.key} g={g} by={by} onHistory={onHistory} />)}
         </div>
       )}
     </>
