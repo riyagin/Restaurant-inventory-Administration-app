@@ -382,9 +382,23 @@ func TestPOSImportAudit_EditsAndCommission(t *testing.T) {
 	if again := postJSON(t, h.Confirm, authCtx, body); again.Code != http.StatusConflict {
 		t.Errorf("second confirm of the same parse: expected 409, got %d", again.Code)
 	}
-	noBatch := map[string]any{"filename": filename, "imports": body["imports"]}
-	if rr := postJSON(t, h.Confirm, authCtx, noBatch); rr.Code != http.StatusBadRequest {
-		t.Errorf("confirm without batch_id: expected 400, got %d", rr.Code)
+	// The audit never blocks a save: a missing or unknown batch imports without
+	// one (and without a batch link), whatever the commission rows say.
+	for name, id := range map[string]string{"without batch_id": "", "with an unknown batch_id": uuid.NewString()} {
+		noBatch := map[string]any{"filename": filename, "batch_id": id, "imports": body["imports"],
+			"commissions": []map[string]any{{"payment_label": "GoFood", "pos_amount": 0, "real_amount": 240000}}}
+		rr := postJSON(t, h.Confirm, authCtx, noBatch)
+		if rr.Code != http.StatusCreated {
+			t.Errorf("confirm %s: expected 201, got %d: %s", name, rr.Code, rr.Body.String())
+			continue
+		}
+		var saved struct{ ID string }
+		decodeJSON(t, rr, &saved)
+		var linked bool
+		if err := pool.QueryRow(context.Background(),
+			`SELECT batch_id IS NOT NULL FROM pos_imports WHERE id = $1`, saved.ID).Scan(&linked); err != nil || linked {
+			t.Errorf("confirm %s: import linked to a batch = %v (err %v); want unlinked", name, linked, err)
+		}
 	}
 
 	ar := callWithID(t, h.Audit, authCtx, http.MethodGet, batchID, nil)

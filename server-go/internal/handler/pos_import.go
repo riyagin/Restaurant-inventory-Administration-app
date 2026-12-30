@@ -151,45 +151,45 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// The parse this confirm belongs to, and the audit of what was changed.
-	batchUUID, err := parseUUID(body.BatchID)
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "data hasil baca file tidak ditemukan — unggah ulang file POS")
-		return
-	}
-	batchID := pgtype.UUID{Bytes: batchUUID, Valid: true}
-	batch, err := h.queries.GetPOSImportBatch(ctx, batchID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			respondError(w, http.StatusBadRequest, "data hasil baca file tidak ditemukan — unggah ulang file POS")
+	// The parse this confirm belongs to, for the audit of what was changed.
+	// The audit is a by-product, never a gate: a missing, unknown or unreadable
+	// batch (a page loaded before an update, a batch swept away) saves the
+	// import without one. Only a batch already confirmed is refused, because
+	// that is the same file being submitted twice.
+	var batchID pgtype.UUID
+	var parsed service.POSAuditParsed
+	if batchUUID, err := parseUUID(body.BatchID); err == nil {
+		id := pgtype.UUID{Bytes: batchUUID, Valid: true}
+		batch, err := h.queries.GetPOSImportBatch(ctx, id)
+		switch {
+		case err == nil && batch.ConfirmedAt.Valid:
+			respondError(w, http.StatusConflict, "file ini sudah dikonfirmasi — unggah ulang file untuk mengimpor lagi")
+			return
+		case err == nil && json.Unmarshal(batch.Parsed, &parsed) == nil:
+			batchID = id
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			respondError(w, http.StatusInternalServerError, "gagal mengambil data hasil baca file")
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data hasil baca file")
-		return
 	}
-	if batch.ConfirmedAt.Valid {
-		respondError(w, http.StatusConflict, "file ini sudah dikonfirmasi — unggah ulang file untuk mengimpor lagi")
-		return
-	}
-	var parsed service.POSAuditParsed
-	if err := json.Unmarshal(batch.Parsed, &parsed); err != nil {
-		respondError(w, http.StatusInternalServerError, "data hasil baca file rusak — unggah ulang file POS")
-		return
-	}
+	hasBatch := batchID.Valid
 	filePayments := map[string]bool{}
 	for _, p := range parsed.Payments {
 		filePayments[p.Name] = true
 	}
+	// Commission rows only feed the audit (the journal is built from the
+	// mappings), so a row the audit cannot use is dropped, not refused.
+	commissions := body.Commissions[:0]
 	for _, c := range body.Commissions {
-		if !filePayments[c.PaymentLabel] {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf(`metode bayar komisi "%s" tidak ada di file`, c.PaymentLabel))
-			return
+		if hasBatch && !filePayments[c.PaymentLabel] {
+			continue
 		}
 		if c.PosAmount <= 0 || c.RealAmount < 0 {
-			respondError(w, http.StatusBadRequest, fmt.Sprintf(`jumlah komisi tidak valid untuk "%s"`, c.PaymentLabel))
-			return
+			continue
 		}
+		commissions = append(commissions, c)
 	}
+	body.Commissions = commissions
 	toAudit := func(ms []confirmMapping) []service.POSAuditLine {
 		out := make([]service.POSAuditLine, len(ms))
 		for i, m := range ms {
@@ -214,7 +214,9 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 	}
 	audit := service.ComparePOSImport(parsed, submitted)
 	auditNote := "sesuai file"
-	if audit.EditedCount > 0 {
+	if !hasBatch {
+		auditNote = "tanpa audit file"
+	} else if audit.EditedCount > 0 {
 		auditNote = fmt.Sprintf("%d angka diubah manual", audit.EditedCount)
 	}
 	if n := len(body.Commissions); n > 0 {
@@ -342,7 +344,7 @@ func (h *POSImportHandler) Confirm(w http.ResponseWriter, r *http.Request) {
 
 		// Claim the batch with the first date's transaction, so a failed first
 		// date leaves it unconfirmed and a double submit gets no row back.
-		if i == 0 {
+		if i == 0 && hasBatch {
 			if _, err := qtx.ClaimPOSImportBatch(ctx, &db.ClaimPOSImportBatchParams{
 				Submitted:   submittedJSON,
 				ConfirmedBy: optionalUser(userID),
