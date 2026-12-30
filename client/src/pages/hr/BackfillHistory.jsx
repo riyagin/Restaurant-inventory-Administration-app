@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { getBackfillMonth, previewBackfill, applyBackfill, getBranches } from '../../api';
+import { getBackfillMonth, getBackfillDay, previewBackfill, applyBackfill, getBranches } from '../../api';
 import { monthWIB } from '../../time';
 import SearchBox from '../../components/SearchBox';
 import { useDebounced } from './requestRows';
@@ -13,15 +13,20 @@ import { useDebounced } from './requestRows';
 // the final result is known. Nothing is written until the preview — a dry run
 // of the exact save on the server — has been reviewed and "Simpan" pressed.
 // Days with real data (a punch, approved leave, a manual correction) are
-// locked: backfilled data never overwrites real data.
+// locked to the brushes: backfilled data never overwrites real data. The one
+// exception is fine control — "Ubah Jam" sets a past day's check-in / check-out
+// by hand (also on punched days), with a note, previewed like the rest.
 
 const BRUSHES = [
   { set: 'present', label: 'Hadir', glyph: 'H' },
   { set: 'absent', label: 'Alpa', glyph: 'A' },
   { set: 'leave', label: 'Libur', glyph: 'L' },
   { set: 'clear', label: 'Kembalikan otomatis', glyph: '↺' },
+  { set: 'time', label: 'Ubah Jam', glyph: '⏱' },
 ];
-const PENDING_GLYPH = { present: 'H', absent: 'A', leave: 'L', clear: '↺' };
+const PENDING_GLYPH = { present: 'H', absent: 'A', leave: 'L', clear: '↺', time: '⏱' };
+// Days whose times may be set by hand (everything past except leave).
+const TIMEABLE = new Set(['empty', 'absent', 'backfill_present', 'backfill_absent', 'punch', 'manual', 'holiday']);
 
 // What a stored day shows, and its tooltip.
 const KIND = {
@@ -39,7 +44,7 @@ const KIND = {
 const EDITABLE = new Set(['empty', 'absent', 'backfill_present', 'backfill_absent']);
 const FILLABLE = new Set(['empty', 'absent']); // what "isi Hadir" fills
 
-const SET_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', clear: 'Otomatis', score: 'Skor' };
+const SET_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', clear: 'Otomatis', score: 'Skor', time: 'Jam' };
 const PERIOD_STATUS = { open: 'terbuka', closed: 'ditutup', paid: 'dibayar' };
 
 const prevMonth = (ym) => {
@@ -95,6 +100,122 @@ function OverrideModal({ emp, month, current, onSave, onClose }) {
   );
 }
 
+const SOURCE_LABEL = { fingerprint: 'sidik jari', face: 'wajah', manual: 'manual' };
+const wibClock = (iso) => (iso ? new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).replace('.', ':') : '');
+const SLOT_MODES = [
+  { mode: 'keep', label: 'Tetap' },
+  { mode: 'set', label: 'Ubah' },
+  { mode: 'clear', label: 'Kosongkan' },
+  { mode: 'device', label: 'Kembali ke mesin' },
+];
+
+// One day's check-in / check-out, set by hand. Shows what is stored, the raw
+// machine punches and the day's shift; the change is queued, not saved.
+function TimeModal({ emp, date, current, onSave, onRemove, onClose }) {
+  const [day, setDay] = useState(null);
+  const [loadErr, setLoadErr] = useState('');
+  const [inMode, setInMode] = useState(current?.check_in_mode || 'keep');
+  const [inTime, setInTime] = useState(current?.check_in || '');
+  const [outMode, setOutMode] = useState(current?.check_out_mode || 'keep');
+  const [outTime, setOutTime] = useState(current?.check_out || '');
+  const [note, setNote] = useState(current?.note || '');
+
+  useEffect(() => {
+    getBackfillDay({ employee_id: emp.id, date })
+      .then((r) => {
+        setDay(r.data);
+        // Prefill "Ubah" with what is stored, else the shift's hours.
+        setInTime((v) => v || wibClock(r.data.check_in) || r.data.shift_start || '08:00');
+        setOutTime((v) => v || wibClock(r.data.check_out) || r.data.shift_end || '17:00');
+      })
+      .catch((e) => setLoadErr(errMsg(e, 'Gagal memuat data hari.')));
+  }, [emp.id, date]);
+
+  const changed = inMode !== 'keep' || outMode !== 'keep';
+  const valid = day?.editable && changed && note.trim().length > 0
+    && (inMode !== 'set' || /^\d{2}:\d{2}$/.test(inTime)) && (outMode !== 'set' || /^\d{2}:\d{2}$/.test(outTime));
+  const inRef = inMode === 'set' ? inTime : inMode === 'keep' ? wibClock(day?.check_in) : '';
+  const wraps = outMode === 'set' && inRef && outTime && outTime <= inRef;
+  const hasMachine = (day?.punches || []).length > 0;
+
+  const slot = (label, stored, source, mode, setMode, time, setTime) => (
+    <div className="bf-time-row">
+      <strong>{label}</strong>
+      <div>
+        <div style={{ color: 'var(--ink-3)', marginBottom: 4 }}>
+          Sekarang: <strong style={{ color: 'var(--ink)' }}>{stored ? wibClock(stored) : '—'}</strong>
+          {source && <span className="bf-src">{SOURCE_LABEL[source] || source}</span>}
+        </div>
+        <div className="bf-time-modes">
+          {SLOT_MODES.filter((m) => m.mode !== 'device' || hasMachine || source === 'manual').map((m) => (
+            <button key={m.mode} type="button" className={`btn btn-sm ${mode === m.mode ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMode(m.mode)}>{m.label}</button>
+          ))}
+          {mode === 'set' && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={`${label} baru`} />}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bf-tm-title" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="card modal-card bf-modal" style={{ maxWidth: 520 }}>
+        <h2 id="bf-tm-title">Ubah jam — {fmtDay(date)}</h2>
+        <p style={{ fontSize: '0.85rem', color: 'var(--ink-3)', margin: '0 0 0.6rem' }}>
+          <strong>{emp.full_name}</strong> ({emp.employee_code})
+          {day && <> · Shift: {day.no_shift ? 'tanpa shift (tidak dinilai terlambat/pulang awal)' : `${day.shift_start}–${day.shift_end}`}</>}
+        </p>
+        {loadErr && <div className="error-msg">{loadErr}</div>}
+        {!day && !loadErr && <p style={{ color: 'var(--ink-4)' }}>Memuat…</p>}
+        {day && !day.editable && <div className="error-msg">Tidak dapat diubah: {day.locked_reason}</div>}
+        {day && day.editable && (
+          <>
+            {(day.is_late || day.is_early_leave || day.is_missing_checkin || day.is_missing_checkout) && (
+              <p style={{ fontSize: '0.8rem', color: 'var(--danger)', margin: '0 0 0.6rem' }}>
+                Tercatat: {[day.is_late && `terlambat ${day.late_minutes} mnt`, day.is_early_leave && `pulang awal ${day.early_leave_minutes} mnt`,
+                  day.is_missing_checkin && 'tanpa absen masuk', day.is_missing_checkout && 'tanpa absen pulang'].filter(Boolean).join(', ')}
+              </p>
+            )}
+            {slot('Jam masuk', day.check_in, day.check_in_source, inMode, setInMode, inTime, setInTime)}
+            {slot('Jam pulang', day.check_out, day.check_out_source, outMode, setOutMode, outTime, setOutTime)}
+            {wraps && <p style={{ fontSize: '0.78rem', color: 'var(--ink-3)', margin: '-0.3rem 0 0.6rem' }}>Jam pulang lebih awal dari jam masuk — dihitung hari berikutnya (shift malam).</p>}
+            <p style={{ fontSize: '0.76rem', color: 'var(--ink-4)', margin: '0 0 0.6rem' }}>
+              <em>Kosongkan</em> menghapus jam dan tidak akan terisi lagi dari mesin. <em>Kembali ke mesin</em> memakai lagi absen mesin di bawah.
+              Setelah disimpan, terlambat / pulang awal / poin dihitung ulang dari jam baru.
+            </p>
+
+            <details style={{ fontSize: '0.8rem', marginBottom: '0.6rem' }} open={hasMachine}>
+              <summary>Absen mesin hari ini ({day.punches.length})</summary>
+              {hasMachine ? (
+                <ul style={{ margin: '0.3rem 0 0 1rem', padding: 0 }}>
+                  {day.punches.map((p, i) => (
+                    <li key={i}>{wibClock(p.at)} <span className="bf-src">{SOURCE_LABEL[p.source] || p.source}</span>
+                      {p.hint && <span style={{ color: 'var(--ink-4)' }}> · {p.hint === 'check_in' ? 'masuk' : 'pulang'}</span>}</li>
+                  ))}
+                </ul>
+              ) : <p style={{ color: 'var(--ink-4)', margin: '0.3rem 0 0' }}>Tidak ada.</p>}
+            </details>
+
+            <label style={{ display: 'block', fontSize: '0.82rem', marginBottom: '1rem' }}>
+              Alasan / sumber data (wajib)
+              <input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="mis. mesin absen error, sesuai rekap manual" style={{ display: 'block', width: '100%', marginTop: 4 }} />
+            </label>
+          </>
+        )}
+        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div>{current && <button type="button" className="btn btn-secondary" onClick={onRemove}>Batalkan perubahan jam</button>}</div>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>Tutup</button>
+            <button type="button" className="btn btn-primary" disabled={!valid}
+              onClick={() => onSave({ check_in_mode: inMode, check_in: inMode === 'set' ? inTime : '', check_out_mode: outMode, check_out: outMode === 'set' ? outTime : '', note: note.trim() })}>
+              Tambahkan ke perubahan
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function PreviewModal({ result, applied, busy, error, onApply, onClose, payrollPeriods }) {
   const touched = result.employees.filter((e) => e.touched);
   const others = result.employees.filter((e) => !e.touched && e.score_before !== e.score_after);
@@ -124,6 +245,7 @@ function PreviewModal({ result, applied, busy, error, onApply, onClose, payrollP
           <div><b>{result.absent}</b><small>hari Alpa</small></div>
           <div><b>{result.leave}</b><small>hari Libur</small></div>
           <div><b>{result.cleared}</b><small>dikembalikan otomatis</small></div>
+          <div><b>{result.times}</b><small>jam diubah</small></div>
           <div><b>{result.overrides_set + result.overrides_cleared}</b><small>skor tetap diubah</small></div>
           <div><b>{result.skipped.length}</b><small>dilewati</small></div>
         </div>
@@ -189,13 +311,16 @@ export default function BackfillHistory() {
   const [pending, setPending] = useState({});     // "empId|date" → set
   const [overrides, setOverrides] = useState({}); // empId → { score|null, note }
   const [editing, setEditing] = useState(null);   // employee whose score is being set
+  const [times, setTimes] = useState({});         // "empId|date" → time change
+  const [timing, setTiming] = useState(null);     // { emp, date } in the time editor
 
   const [preview, setPreview] = useState(null);
   const [applied, setApplied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [previewError, setPreviewError] = useState('');
 
-  const pendingCount = Object.keys(pending).length + Object.keys(overrides).length;
+  const pendingCount = Object.keys(pending).length + Object.keys(overrides).length + Object.keys(times).length;
+  const discardAll = () => { setPending({}); setOverrides({}); setTimes({}); };
 
   useEffect(() => {
     getBranches().then((r) => setBranches(r.data || [])).catch(() => {});
@@ -219,7 +344,7 @@ export default function BackfillHistory() {
   const discardOk = () => pendingCount === 0 || window.confirm('Perubahan yang belum disimpan akan dibuang. Lanjutkan?');
   const changeMonth = (m) => {
     if (!m || m === month || !discardOk()) return;
-    setPending({}); setOverrides({}); setMonth(m);
+    discardAll(); setMonth(m);
   };
 
   // ── painting ──
@@ -233,6 +358,8 @@ export default function BackfillHistory() {
   const paint = (empId, date, kind, mode) => {
     if (!EDITABLE.has(kind)) return;
     const key = `${empId}|${date}`;
+    // A painted day replaces a queued time change on it (one or the other).
+    if (!mode.erase) setTimes((t) => { if (!t[key]) return t; const n = { ...t }; delete n[key]; return n; });
     setPending((p) => {
       const next = { ...p };
       if (mode.erase || !changes(kind, mode.set)) delete next[key];
@@ -240,6 +367,7 @@ export default function BackfillHistory() {
       return next;
     });
   };
+  const openTime = (emp, date, kind) => { if (TIMEABLE.has(kind)) setTiming({ emp, date }); };
   const startPaint = (empId, date, kind) => {
     if (!EDITABLE.has(kind)) return;
     const mode = { set: brush, erase: pending[`${empId}|${date}`] === brush };
@@ -268,6 +396,10 @@ export default function BackfillHistory() {
       return { employee_id, date, set };
     }),
     overrides: Object.entries(overrides).map(([employee_id, o]) => ({ employee_id, score: o.score, note: o.note })),
+    times: Object.entries(times).map(([k, t]) => {
+      const [employee_id, date] = k.split('|');
+      return { employee_id, date, ...t };
+    }),
   });
 
   const runPreview = async () => {
@@ -286,7 +418,7 @@ export default function BackfillHistory() {
     try {
       const r = await applyBackfill(body());
       setPreview(r.data); setApplied(true);
-      setPending({}); setOverrides({});
+      discardAll();
       load();
     } catch (e) {
       setPreviewError(errMsg(e, 'Gagal menyimpan. Tidak ada yang berubah.'));
@@ -307,7 +439,9 @@ export default function BackfillHistory() {
         <strong>Khusus superuser.</strong> Sebelum sistem absensi dipakai, setiap hari tanpa absen tercatat <strong>Alpa</strong>,
         sehingga skor kinerja jatuh ke 0 dan grade ke tingkat terbawah. Isi di sini apa yang sebenarnya terjadi: warnai hari
         dengan <strong>Hadir</strong>, <strong>Alpa</strong>, atau <strong>Libur</strong>, atau tetapkan skor bulan itu langsung bila
-        hanya hasil akhirnya yang diketahui. Hari dengan data asli (ada absen, libur tercatat, koreksi manual) terkunci.
+        hanya hasil akhirnya yang diketahui. Hari dengan data asli (ada absen, libur tercatat, koreksi manual) terkunci untuk
+        kuas tersebut. Untuk kontrol halus, pilih <strong>Ubah Jam</strong> lalu klik hari mana pun yang sudah lewat (kecuali
+        libur) untuk menetapkan jam masuk / pulang secara manual — juga pada hari yang sudah ada absen mesinnya.
         Setelah disimpan, bulan itu dievaluasi ulang untuk semua karyawan. Setiap penyimpanan dicatat di log aktivitas.
       </div>
 
@@ -316,7 +450,7 @@ export default function BackfillHistory() {
           <input type="month" value={month} max={currentMonth} onChange={(e) => changeMonth(e.target.value)} />
         </label>
         <label>Cabang
-          <select value={branchId} onChange={(e) => { if (discardOk()) { setPending({}); setOverrides({}); setBranchId(e.target.value); } }}>
+          <select value={branchId} onChange={(e) => { if (discardOk()) { discardAll(); setBranchId(e.target.value); } }}>
             <option value="">Semua cabang</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
@@ -325,7 +459,9 @@ export default function BackfillHistory() {
       </div>
 
       <div className="bf-brushes" role="group" aria-label="Kuas pengisian">
-        <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginRight: 4 }}>Klik atau seret di kotak hari untuk mengisi:</span>
+        <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginRight: 4 }}>
+          {brush === 'time' ? 'Klik satu hari untuk mengubah jam masuk / pulangnya:' : 'Klik atau seret di kotak hari untuk mengisi:'}
+        </span>
         {BRUSHES.map((b) => (
           <button key={b.set} type="button" className="bf-brush" aria-pressed={brush === b.set} onClick={() => setBrush(b.set)}>
             <span className={`bf-cell p-${b.set}`} style={{ width: 20, height: 20, margin: 0 }} aria-hidden="true">{b.glyph}</span>{b.label}
@@ -382,20 +518,27 @@ export default function BackfillHistory() {
                     </td>
                     {e.days.map((kind, i) => {
                       const date = data.days[i].date;
-                      const p = pending[`${e.id}|${date}`];
-                      const editable = EDITABLE.has(kind);
+                      const tm = times[`${e.id}|${date}`];
+                      const p = tm ? 'time' : pending[`${e.id}|${date}`];
+                      const timeMode = brush === 'time';
+                      const editable = timeMode ? TIMEABLE.has(kind) : EDITABLE.has(kind);
                       const info = KIND[kind] || KIND.empty;
+                      const pendText = tm
+                        ? ` → jam akan diubah (${[tm.check_in_mode === 'set' && `masuk ${tm.check_in}`, tm.check_in_mode === 'clear' && 'masuk dikosongkan', tm.check_in_mode === 'device' && 'masuk dari mesin',
+                            tm.check_out_mode === 'set' && `pulang ${tm.check_out}`, tm.check_out_mode === 'clear' && 'pulang dikosongkan', tm.check_out_mode === 'device' && 'pulang dari mesin'].filter(Boolean).join(', ')})`
+                        : p ? ` → akan diisi ${SET_LABEL[p]}` : '';
+                      const activate = timeMode ? () => openTime(e, date, kind) : () => startPaint(e.id, date, kind);
                       return (
                         <td key={date}>
                           <div
-                            className={`bf-cell k-${kind}${editable ? ' edit' : ''}${p ? ` pend p-${p}` : ''}`}
-                            title={`${fmtDay(date)} — ${info.title}${p ? ` → akan diisi ${SET_LABEL[p]}` : ''}`}
+                            className={`bf-cell k-${kind}${editable ? (timeMode ? ' timeable' : ' edit') : ''}${p ? ` pend p-${p}` : ''}`}
+                            title={`${fmtDay(date)} — ${info.title}${pendText}`}
                             role={editable ? 'button' : undefined}
                             tabIndex={editable ? 0 : undefined}
-                            aria-label={editable ? `${e.full_name} ${fmtDay(date)}: ${info.title}${p ? `, akan diisi ${SET_LABEL[p]}` : ''}` : undefined}
-                            onMouseDown={editable ? (ev) => { ev.preventDefault(); startPaint(e.id, date, kind); } : undefined}
-                            onMouseEnter={editable ? () => paintMode.current && paint(e.id, date, kind, paintMode.current) : undefined}
-                            onKeyDown={editable ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); startPaint(e.id, date, kind); paintMode.current = null; } } : undefined}
+                            aria-label={editable ? `${e.full_name} ${fmtDay(date)}: ${info.title}${pendText}` : undefined}
+                            onMouseDown={editable ? (ev) => { ev.preventDefault(); activate(); } : undefined}
+                            onMouseEnter={editable && !timeMode ? () => paintMode.current && paint(e.id, date, kind, paintMode.current) : undefined}
+                            onKeyDown={editable ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(); paintMode.current = null; } } : undefined}
                           >
                             {p ? PENDING_GLYPH[p] : info.glyph}
                           </div>
@@ -427,6 +570,7 @@ export default function BackfillHistory() {
           <span key={k}><span className={`bf-cell k-${k}`} aria-hidden="true">{KIND[k].glyph}</span>{KIND[k].title}</span>
         ))}
         <span><span className="bf-cell pend p-present" aria-hidden="true">H</span>Belum disimpan</span>
+        <span><span className="bf-cell pend p-time" aria-hidden="true">⏱</span>Jam akan diubah</span>
       </div>
       {!canOverride && <p style={{ fontSize: '0.8rem', color: 'var(--ink-4)' }}>Skor bulan berjalan tidak dapat ditetapkan — isi kehadirannya saja.</p>}
 
@@ -434,7 +578,7 @@ export default function BackfillHistory() {
         <div className="bf-savebar">
           <span><strong>{pendingCount}</strong> perubahan belum disimpan</span>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <button type="button" className="btn btn-secondary" onClick={() => { setPending({}); setOverrides({}); }} disabled={busy}>Buang</button>
+            <button type="button" className="btn btn-secondary" onClick={discardAll} disabled={busy}>Buang</button>
             <button type="button" className="btn btn-primary" onClick={runPreview} disabled={busy || (needsLeaveType && !leaveTypeId)}>
               {busy ? 'Menghitung…' : 'Pratinjau'}
             </button>
@@ -457,6 +601,25 @@ export default function BackfillHistory() {
               return next;
             });
             setEditing(null);
+          }}
+        />
+      )}
+      {timing && (
+        <TimeModal
+          emp={timing.emp}
+          date={timing.date}
+          current={times[`${timing.emp.id}|${timing.date}`]}
+          onClose={() => setTiming(null)}
+          onRemove={() => {
+            setTimes((t) => { const n = { ...t }; delete n[`${timing.emp.id}|${timing.date}`]; return n; });
+            setTiming(null);
+          }}
+          onSave={(c) => {
+            const key = `${timing.emp.id}|${timing.date}`;
+            setTimes((t) => ({ ...t, [key]: c }));
+            // One change per day: a queued paint on it is replaced.
+            setPending((p) => { if (!p[key]) return p; const n = { ...p }; delete n[key]; return n; });
+            setTiming(null);
           }}
         />
       )}

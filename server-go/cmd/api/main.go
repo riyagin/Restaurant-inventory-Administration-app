@@ -774,6 +774,7 @@ func main() {
 		r.Group(func(r chi.Router) {
 			r.Use(appmiddleware.RequireSuperuser)
 			r.Get("/api/hr/backfill", backfillHandler.Month)
+			r.Get("/api/hr/backfill/day", backfillHandler.Day)
 			r.Post("/api/hr/backfill/preview", backfillHandler.Preview)
 			r.Post("/api/hr/backfill/apply", backfillHandler.Apply)
 		})

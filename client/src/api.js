@@ -638,6 +638,7 @@ export const getEvaluationAdjustments   = (month) => api.get('/hr/performance/ad
 export const applyEvaluationAdjustments = (month) => api.post('/hr/performance/adjustments/apply', null, { params: { month } });
 // Data Historis (superuser only): backfill pre-system attendance and month scores.
 export const getBackfillMonth     = (params) => api.get('/hr/backfill', { params });
+export const getBackfillDay       = (params) => api.get('/hr/backfill/day', { params });
 export const previewBackfill      = (data)   => api.post('/hr/backfill/preview', data);
 export const applyBackfill        = (data)   => api.post('/hr/backfill/apply', data);
 

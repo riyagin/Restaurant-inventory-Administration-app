@@ -1260,6 +1260,12 @@ tr.approval-row-fresh td { animation: approval-flash 2.4s ease-out; }
 .bf-cell.p-absent { background: #f6c9b8; color: #7c2a0c; }
 .bf-cell.p-leave { background: #c5e2f3; color: #0a4a66; }
 .bf-cell.p-clear { background: #fff; color: var(--ink-2); }
+.bf-cell.p-time { background: #fff3c4; color: #6b4e00; }
+.bf-cell.timeable { cursor: pointer; }
+.bf-cell.timeable:hover { outline: 2px solid #c79a00; outline-offset: -1px; }
+.bf-time-row { display: grid; grid-template-columns: 90px 1fr; gap: 0.4rem 0.6rem; align-items: center; margin-bottom: 0.6rem; font-size: 0.84rem; }
+.bf-time-row .bf-time-modes { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.bf-src { font-size: 0.7rem; padding: 0.05rem 0.35rem; border-radius: 3px; background: var(--surface-2); color: var(--ink-3); margin-left: 4px; }
 .bf-score { min-width: 150px; padding: 0.3rem 0.5rem !important; text-align: left !important; border-left: 1px solid var(--line); }
 .bf-score input { width: 58px; }
 .bf-legend { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; font-size: 0.76rem; color: var(--ink-3); margin: 0.6rem 0 1rem; }

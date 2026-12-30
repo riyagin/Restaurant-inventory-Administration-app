@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -48,6 +49,33 @@ func (h *BackfillHandler) Month(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.Printf("backfill month: %v", err)
 		respondError(w, http.StatusInternalServerError, "gagal memuat data historis")
+		return
+	}
+	respondJSON(w, http.StatusOK, out)
+}
+
+// Day — GET /api/hr/backfill/day?employee_id=&date=YYYY-MM-DD: one day's
+// record, punch log and shift, for the time editor.
+func (h *BackfillHandler) Day(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, err := parseUUID(strings.TrimSpace(q.Get("employee_id")))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "karyawan tidak valid")
+		return
+	}
+	date, err := time.Parse("2006-01-02", strings.TrimSpace(q.Get("date")))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "tanggal tidak valid")
+		return
+	}
+	out, err := service.LoadBackfillDay(r.Context(), h.pool, h.queries, pgtype.UUID{Bytes: id, Valid: true}, date)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidBackfill) {
+			respondError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		log.Printf("backfill day: %v", err)
+		respondError(w, http.StatusInternalServerError, "gagal memuat data hari")
 		return
 	}
 	respondJSON(w, http.StatusOK, out)

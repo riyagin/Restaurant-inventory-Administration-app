@@ -396,6 +396,10 @@ type BackfillInput struct {
 	Days        []BackfillDayChange      `json:"days"`
 	Overrides   []BackfillOverrideChange `json:"overrides"`
 	LeaveTypeID string                   `json:"leave_type_id"` // required when a day is set to leave
+	// Times: check-in / check-out set by hand (fine control, backfill_times.go).
+	Times []BackfillTimeChange `json:"times"`
+	// Username is who is saving, for the per-day log lines — set by the server.
+	Username string `json:"-"`
 }
 
 type BackfillSkip struct {
@@ -424,6 +428,7 @@ type BackfillResult struct {
 	Absent           int                     `json:"absent"`
 	Leave            int                     `json:"leave"`
 	Cleared          int                     `json:"cleared"`
+	Times            int                     `json:"times"` // days whose check-in/out was set by hand
 	Unchanged        int                     `json:"unchanged"`
 	OverridesSet     int                     `json:"overrides_set"`
 	OverridesCleared int                     `json:"overrides_cleared"`
@@ -450,7 +455,7 @@ func parseBackfillInput(in BackfillInput) (time.Time, []parsedDay, []parsedOverr
 	if err != nil {
 		return time.Time{}, nil, nil, err
 	}
-	if len(in.Days) == 0 && len(in.Overrides) == 0 {
+	if len(in.Days) == 0 && len(in.Overrides) == 0 && len(in.Times) == 0 {
 		return time.Time{}, nil, nil, fmt.Errorf("%w: tidak ada perubahan", ErrInvalidBackfill)
 	}
 	if len(in.Days) > backfillMaxDays {
@@ -539,9 +544,14 @@ func parseBackfillInput(in BackfillInput) (time.Time, []parsedDay, []parsedOverr
 // same work inside a transaction that is always rolled back, so the preview is
 // exactly what "Simpan" will do.
 func RunBackfill(ctx context.Context, pool *pgxpool.Pool, in BackfillInput, userID pgtype.UUID, username string, commit bool) (*BackfillResult, error) {
-	if _, _, _, err := parseBackfillInput(in); err != nil {
+	month, _, _, err := parseBackfillInput(in)
+	if err != nil {
 		return nil, err // refuse bad input before opening a transaction
 	}
+	if _, err := parseBackfillTimes(in, month); err != nil {
+		return nil, err
+	}
+	in.Username = username
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -558,8 +568,8 @@ func RunBackfill(ctx context.Context, pool *pgxpool.Pool, in BackfillInput, user
 		Username:   username,
 		Action:     "UPDATE",
 		EntityType: "attendance_backfill",
-		Description: fmt.Sprintf("Data historis %s: %d hadir, %d alpa, %d libur, %d dikembalikan otomatis, %d skor ditetapkan, %d skor dihapus, %d dilewati",
-			res.Month, res.Present, res.Absent, res.Leave, res.Cleared, res.OverridesSet, res.OverridesCleared, len(res.Skipped)),
+		Description: fmt.Sprintf("Data historis %s: %d hadir, %d alpa, %d libur, %d dikembalikan otomatis, %d jam diubah, %d skor ditetapkan, %d skor dihapus, %d dilewati",
+			res.Month, res.Present, res.Absent, res.Leave, res.Cleared, res.Times, res.OverridesSet, res.OverridesCleared, len(res.Skipped)),
 	})
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
@@ -572,6 +582,10 @@ func RunBackfill(ctx context.Context, pool *pgxpool.Pool, in BackfillInput, user
 // (and commits or rolls back).
 func RunBackfillTx(ctx context.Context, tx pgx.Tx, qtx *db.Queries, in BackfillInput, userID pgtype.UUID) (*BackfillResult, error) {
 	month, days, ovs, err := parseBackfillInput(in)
+	if err != nil {
+		return nil, err
+	}
+	times, err := parseBackfillTimes(in, month)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +617,9 @@ func RunBackfillTx(ctx context.Context, tx pgx.Tx, qtx *db.Queries, in BackfillI
 	}
 	for _, o := range ovs {
 		involved[o.emp.Bytes] = o.emp
+	}
+	for _, t := range times {
+		involved[t.emp.Bytes] = t.emp
 	}
 	ids := make([]pgtype.UUID, 0, len(involved))
 	for _, id := range involved {
@@ -681,6 +698,29 @@ func RunBackfillTx(ctx context.Context, tx pgx.Tx, qtx *db.Queries, in BackfillI
 			}
 			res.Leave++
 		}
+		daysWritten = true
+	}
+
+	for _, t := range times {
+		dateStr := t.date.Format("2006-01-02")
+		e := emps[t.emp.Bytes]
+		if e == nil {
+			skip(t.emp, dateStr, "time", "karyawan tidak ditemukan atau tidak aktif")
+			continue
+		}
+		if reason := backfillTimeLockedReason(e.Days[t.date.Day()-1]); reason != "" {
+			skip(t.emp, dateStr, "time", reason)
+			continue
+		}
+		reason, err := applyBackfillTime(ctx, tx, qtx, t, userID, in.Username)
+		if err != nil {
+			return nil, err
+		}
+		if reason != "" {
+			skip(t.emp, dateStr, "time", reason)
+			continue
+		}
+		res.Times++
 		daysWritten = true
 	}
 
