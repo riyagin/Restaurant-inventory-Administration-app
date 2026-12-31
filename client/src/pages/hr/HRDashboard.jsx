@@ -22,6 +22,7 @@ const groups = (approver) => [
     title: 'Absensi',
     desc: 'Kehadiran, koreksi, dan perangkat absen.',
     items: [
+      { to: '/hr/attendance/manage', icon: '🗂️', label: 'Manajemen Absensi', desc: 'Lihat & ubah kehadiran semua karyawan' },
       { to: '/hr/attendance', icon: '🕒', label: 'Dasbor Absensi', desc: 'Rekap kehadiran harian' },
       { to: '/hr/attendance/corrections', icon: '✏️', label: 'Koreksi Kehadiran', desc: 'Perbaiki catatan absen' },
       { to: '/hr/face', icon: '🙂', label: 'Wajah & Perangkat', desc: 'Enrollment & kesehatan perangkat' },

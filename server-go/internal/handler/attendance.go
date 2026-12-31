@@ -32,6 +32,9 @@ func NewAttendanceHandler(pool *pgxpool.Pool, queries *db.Queries) *AttendanceHa
 }
 
 // List — GET /api/hr/attendance?date_from=&date_to=&branch_id=&employee_id=&status=&source=&anomaly_only=&include_inactive=
+// Manajemen Absensi adds: division_id (or "none"), position_id, shift (name or "none"), location (remote|home),
+// no_punch=true, group (present|late|absent|leave|holiday|review|corrected) and
+// with_counts=true (each group's count under the other filters, in "counts").
 const noShiftSQL = `(ar.status = 'present' AND ar.served_shift_id IS NULL AND NOT EXISTS (
 		SELECT 1 FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))`
 
@@ -94,10 +97,51 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(q.Get("half_day_only"), "true") {
 		conds = append(conds, "ar.is_half_day")
 	}
+	// Manajemen Absensi filters: division ("none" = without one), position,
+	// where the punch was made (another branch's device or the home branch).
+	if v := strings.TrimSpace(q.Get("division_id")); v == "none" {
+		conds = append(conds, "e.division_id IS NULL")
+	} else if v != "" {
+		add("e.division_id = $%d::uuid", v)
+	}
+	if v := strings.TrimSpace(q.Get("position_id")); v != "" {
+		add("e.position_id = $%d::uuid", v)
+	}
+	switch strings.TrimSpace(q.Get("location")) {
+	case "remote":
+		conds = append(conds, remoteSQL)
+	case "home":
+		conds = append(conds, "NOT "+remoteSQL)
+	}
+	// shift: the day's shift by name (each branch owns its own "Pagi"), the
+	// served one when a ganti-shift correction exists; "none" = no shift.
+	if v := strings.TrimSpace(q.Get("shift")); v == "none" {
+		conds = append(conds, `(ar.served_shift_id IS NULL AND NOT EXISTS (
+			SELECT 1 FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))`)
+	} else if v != "" {
+		add(`EXISTS (SELECT 1 FROM shift_definitions sd
+			WHERE sd.id = COALESCE(ar.served_shift_id,
+			    (SELECT sa.shift_id FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))
+			  AND sd.name = $%d)`, v)
+	}
+	if strings.EqualFold(strings.TrimSpace(q.Get("no_punch")), "true") {
+		conds = append(conds, "(ar.check_in IS NULL AND ar.check_out IS NULL)")
+	}
+
+	// group narrows to one status group; with_counts returns every group's
+	// count under the other filters, so the page's status pills stay accurate.
+	baseConds := append([]string(nil), conds...)
+	if g, ok := attendanceGroupSQL[strings.TrimSpace(q.Get("group"))]; ok {
+		conds = append(conds, g)
+	}
 
 	where := ""
 	if len(conds) > 0 {
 		where = "WHERE " + strings.Join(conds, " AND ")
+	}
+	baseWhere := ""
+	if len(baseConds) > 0 {
+		baseWhere = "WHERE " + strings.Join(baseConds, " AND ")
 	}
 
 	// Paginated only when `page` is sent; otherwise LIMIT 1000.
@@ -123,6 +167,7 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 			FROM attendance_records ar
 			JOIN employees e ON e.id = ar.employee_id
 			JOIN branches  b ON b.id = e.branch_id
+			LEFT JOIN attendance_devices d ON d.id = ar.device_id
 			%s`, where)
 		if err := h.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal mengambil data kehadiran")
@@ -146,12 +191,25 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		    ar.served_shift_id,
 		    (SELECT sd.name FROM shift_definitions sd WHERE sd.id = ar.served_shift_id) AS served_shift_name,
 		    (SELECT sd.name FROM shift_assignments sa JOIN shift_definitions sd ON sd.id = sa.shift_id
-		     WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date) AS rostered_shift_name
+		     WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date) AS rostered_shift_name,
+		    e.photo_path, e.division_id, dv.name AS division_name, e.position_id, p.name AS position_name,
+		    COALESCE(rs.start1, '')::text AS shift_start, COALESCE(rs.end_time, '')::text AS shift_end,
+		    COALESCE((SELECT r.kind FROM attendance_status_requests r
+		     WHERE r.employee_id = ar.employee_id AND r.date = ar.date AND r.status = 'pending'
+		     ORDER BY r.created_at DESC LIMIT 1), '')::text AS pending_kind
 		FROM attendance_records ar
 		JOIN employees e ON e.id = ar.employee_id
 		JOIN branches  b ON b.id = e.branch_id
+		JOIN positions p ON p.id = e.position_id
+		LEFT JOIN divisions dv ON dv.id = e.division_id
 		LEFT JOIN attendance_devices d  ON d.id = ar.device_id
 		LEFT JOIN branches          db ON db.id = d.branch_id
+		LEFT JOIN LATERAL (
+		    SELECT to_char(sd.start1, 'HH24:MI') AS start1,
+		           to_char(COALESCE(sd.end2, sd.end1), 'HH24:MI') AS end_time
+		    FROM shift_assignments sa JOIN shift_definitions sd ON sd.id = sa.shift_id
+		    WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date
+		    LIMIT 1) rs ON true
 		%s
 		ORDER BY ar.date DESC, e.full_name
 		LIMIT $%d OFFSET $%d`, where, len(args)+1, len(args)+2)
@@ -208,6 +266,17 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 		ServedShiftID     pgtype.UUID `json:"served_shift_id"`
 		ServedShiftName   pgtype.Text `json:"served_shift_name"`
 		RosteredShiftName pgtype.Text `json:"rostered_shift_name"`
+		// For Manajemen Absensi: the HR photo (avatar fallback), division and
+		// position, the rostered shift's hours ("" = none) and the kind of a
+		// status change waiting in Persetujuan ("" = none).
+		PhotoPath    pgtype.Text `json:"photo_path"`
+		DivisionID   pgtype.UUID `json:"division_id"`
+		DivisionName pgtype.Text `json:"division_name"`
+		PositionID   pgtype.UUID `json:"position_id"`
+		PositionName string      `json:"position_name"`
+		ShiftStart   string      `json:"shift_start"`
+		ShiftEnd     string      `json:"shift_end"`
+		PendingKind  string      `json:"pending_kind"`
 	}
 
 	items := []recordRow{}
@@ -223,6 +292,8 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 			&x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName,
 			&x.IsRemote, &x.ClockInBranchName, &x.NoShift, &x.FacePhotoPath,
 			&x.ServedShiftID, &x.ServedShiftName, &x.RosteredShiftName,
+			&x.PhotoPath, &x.DivisionID, &x.DivisionName, &x.PositionID, &x.PositionName,
+			&x.ShiftStart, &x.ShiftEnd, &x.PendingKind,
 		); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal membaca data kehadiran")
 			return
@@ -238,7 +309,64 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 	if paginate {
 		resp["total"] = total
 	}
+	if strings.EqualFold(q.Get("with_counts"), "true") {
+		counts, err := h.groupCounts(ctx, baseWhere, args) // group filters take no placeholders
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal menghitung data kehadiran")
+			return
+		}
+		resp["counts"] = counts
+	}
 	respondJSON(w, http.StatusOK, resp)
+}
+
+// remoteSQL: the punch came from another branch's device.
+const remoteSQL = `COALESCE(d.branch_id <> e.branch_id, false)`
+
+// pendingSQL: a status change for the day waits in Persetujuan.
+const pendingSQL = `EXISTS (SELECT 1 FROM attendance_status_requests r
+		WHERE r.employee_id = ar.employee_id AND r.date = ar.date AND r.status = 'pending')`
+
+// attendanceGroupSQL — the status groups of Manajemen Absensi (?group=).
+var attendanceGroupSQL = map[string]string{
+	"present": "(ar.status = 'present' AND NOT ar.is_late)",
+	"late":    "(ar.status = 'present' AND ar.is_late)",
+	"absent":  "ar.status = 'absent'",
+	"leave":   "ar.status = 'leave'",
+	"holiday": "ar.status = 'holiday'",
+	// Needs a look: Alpa, any anomaly, no shift, or a change awaiting approval.
+	"review": "(ar.status = 'absent' OR ar.is_late OR ar.is_early_leave OR ar.is_missing_checkout OR ar.is_missing_checkin OR ar.is_leave_punch OR " +
+		noShiftSQL + " OR " + pendingSQL + ")",
+	// Already corrected by hand.
+	"corrected": "(ar.is_half_day OR ar.is_no_punch OR ar.is_leave_swap OR ar.served_shift_id IS NOT NULL OR ar.check_in_source = 'manual' OR ar.check_out_source = 'manual')",
+}
+
+func (h *AttendanceHandler) groupCounts(ctx context.Context, where string, args []any) (map[string]int64, error) {
+	keys := []string{"present", "late", "absent", "leave", "holiday", "review", "corrected"}
+	cols := []string{"count(*)"}
+	for _, k := range keys {
+		cols = append(cols, fmt.Sprintf("count(*) FILTER (WHERE %s)", attendanceGroupSQL[k]))
+	}
+	sql := fmt.Sprintf(`
+		SELECT %s
+		FROM attendance_records ar
+		JOIN employees e ON e.id = ar.employee_id
+		JOIN branches  b ON b.id = e.branch_id
+		LEFT JOIN attendance_devices d ON d.id = ar.device_id
+		%s`, strings.Join(cols, ", "), where)
+	vals := make([]int64, len(cols))
+	dest := make([]any, len(cols))
+	for i := range vals {
+		dest[i] = &vals[i]
+	}
+	if err := h.pool.QueryRow(ctx, sql, args...).Scan(dest...); err != nil {
+		return nil, err
+	}
+	out := map[string]int64{"all": vals[0]}
+	for i, k := range keys {
+		out[k] = vals[i+1]
+	}
+	return out, nil
 }
 
 func (h *AttendanceHandler) scheduleForEmployee(ctx context.Context, employeeID pgtype.UUID, date time.Time) service.Schedule {

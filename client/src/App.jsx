@@ -66,6 +66,7 @@ import AttendanceDashboard from './pages/hr/AttendanceDashboard';
 import FingerprintImport from './pages/hr/FingerprintImport';
 import AttendanceSettings from './pages/hr/AttendanceSettings';
 import AttendanceCorrections from './pages/hr/AttendanceCorrections';
+import AttendanceManagement from './pages/hr/AttendanceManagement';
 import FaceDashboard from './pages/hr/FaceDashboard';
 import FaceUnregistered from './pages/hr/FaceUnregistered';
 import PerformanceDashboard from './pages/hr/PerformanceDashboard';
@@ -134,7 +135,7 @@ function RequireBranchHR({ children }) {
 const BRANCH_OPERATOR_PATHS = [
   // Not /profile: it saves through PUT /api/users/:id, which this role cannot call.
   /^\/$/,
-  /^\/hr\/attendance$/, /^\/hr\/attendance\/corrections$/,
+  /^\/hr\/attendance$/, /^\/hr\/attendance\/corrections$/, /^\/hr\/attendance\/manage$/,
   /^\/hr\/(requests|leave|overtime)$/,
   /^\/hr\/kasbon(\/.*)?$/,
 ];
@@ -234,6 +235,7 @@ const HR_GROUPS = [
     ['/hr/import', 'Impor Karyawan'],
   ] },
   { label: 'Absensi', links: [
+    ['/hr/attendance/manage', 'Manajemen Absensi'],
     ['/hr/attendance', 'Dasbor Absensi'],
     ['/hr/attendance/corrections', 'Koreksi Kehadiran'],
     DIV,
@@ -612,6 +614,7 @@ export default function App() {
                 <Route path="/hr/wage-components" element={<RequireHR><WageComponents /></RequireHR>} />
                 <Route path="/hr/attendance" element={<AttendanceDashboard />} />
                 <Route path="/hr/attendance/corrections" element={<RequireBranchHR><AttendanceCorrections /></RequireBranchHR>} />
+                <Route path="/hr/attendance/manage" element={<RequireBranchHR><AttendanceManagement /></RequireBranchHR>} />
                 <Route path="/hr/attendance/import" element={<RequireHR><FingerprintImport /></RequireHR>} />
                 <Route path="/hr/attendance/settings" element={<RequireHR><AttendanceSettings /></RequireHR>} />
                 <Route path="/hr/face" element={<RequireHR><FaceDashboard /></RequireHR>} />
