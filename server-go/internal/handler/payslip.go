@@ -143,7 +143,10 @@ func (h *PayslipHandler) buildPayslipData(r *http.Request, lineID pgtype.UUID) (
 			}
 		case service.ComponentTypeDailyAllowance:
 			if c.Amount != 0 {
-				dailyPaid = append(dailyPaid, service.PayslipLineItem{Label: c.Name, Amount: c.Amount})
+				dailyPaid = append(dailyPaid, service.PayslipLineItem{
+					Label: c.Name, Amount: c.Amount,
+					Details: h.dailyAllowanceDetails(ctx, line, c),
+				})
 			}
 		}
 	}
@@ -167,11 +170,22 @@ func (h *PayslipHandler) buildPayslipData(r *http.Request, lineID pgtype.UUID) (
 	}
 	// Holidays worked pay a normal day; their uang makan is doubled and the
 	// extra is handed out in cash on the day, so it sits with the cash items.
+	holidayDetails, weekendNote := h.holidayMealDetails(ctx, line)
 	if line.PublicHolidayAmount != 0 {
 		dailyPaid = append(dailyPaid, service.PayslipLineItem{
-			Label:  fmt.Sprintf("Uang Makan Libur Nasional — tambahan (%s hari)", trimDays(line.PublicHolidayDays)),
-			Amount: line.PublicHolidayAmount,
+			Label:   fmt.Sprintf("Uang Makan Libur Nasional — tambahan (%s hari)", trimDays(line.PublicHolidayDays)),
+			Amount:  line.PublicHolidayAmount,
+			Details: holidayDetails,
 		})
+	} else if weekendNote != "" && len(dailyPaid) > 0 {
+		// No weekday holiday worked, but a weekend one was: say why it earned
+		// no extra, under the uang makan row.
+		for i := range dailyPaid {
+			if service.IsMealAllowanceName(dailyPaid[i].Label) {
+				dailyPaid[i].Details = append(dailyPaid[i].Details, weekendNote)
+				break
+			}
+		}
 	}
 
 	// ── Deductions (POTONGAN) ──────────────────────────────────────────────────
@@ -735,4 +749,120 @@ func (h *PayslipHandler) UploadLogo(w http.ResponseWriter, r *http.Request) {
 	})
 
 	respondJSON(w, http.StatusOK, settings)
+}
+
+// ── Uang makan breakdown (cash block) ────────────────────────────────────────
+
+var dayShortID = [...]string{"Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"}
+
+// holidayDateLabel renders a holiday as "Jum 25 Des — Hari Raya Natal".
+func holidayDateLabel(h *db.ListPresentHolidaysRow) string {
+	t := h.Date.Time
+	short := [...]string{"", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"}
+	return fmt.Sprintf("%s %d %s — %s", dayShortID[t.Weekday()], t.Day(), short[int(t.Month())], h.Name)
+}
+
+func formatFactor(f float64) string {
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+// dailyAllowanceDetails explains a daily_allowance row: present days × the
+// per-day rate of the line's wage structure (and the grade share when it pays
+// less). It prints nothing when the frozen amount no longer matches today's
+// attendance or rate, so the slip never shows a formula that does not add up.
+func (h *PayslipHandler) dailyAllowanceDetails(ctx context.Context, line *db.GetPayrollLineForPayslipRow, c *db.PayrollLineComponent) []string {
+	comps, err := h.queries.ListEmployeeWageComponents(ctx, line.WageStructureID)
+	if err != nil {
+		return nil
+	}
+	var wc *db.ListEmployeeWageComponentsRow
+	for _, x := range comps {
+		if x.WageComponentID == c.WageComponentID {
+			wc = x
+			break
+		}
+	}
+	if wc == nil {
+		return nil
+	}
+	if wc.ComponentCalcMethod != service.CalcMethodPerPresentDay {
+		if wc.Amount == c.Amount {
+			return []string{"Jumlah tetap per bulan."}
+		}
+		return nil
+	}
+	days, err := h.queries.CountPresentDays(ctx, &db.CountPresentDaysParams{
+		EmployeeID: line.EmployeeID, Date: line.PeriodStart, Date_2: line.PeriodEnd,
+	})
+	if err != nil || days <= 0 {
+		return nil
+	}
+	full := wc.Amount * int64(days)
+	// "26 hari hadir (26 Nov – 25 Des, termasuk 1 hari libur nasional)".
+	short := func(t time.Time) string { return strings.TrimSuffix(dateLabelID(t), fmt.Sprintf(" %d", t.Year())) }
+	window := short(line.PeriodStart.Time) + " – " + short(line.PeriodEnd.Time)
+	if service.IsMealAllowanceName(c.Name) {
+		if hol, herr := h.queries.ListPresentHolidays(ctx, &db.ListPresentHolidaysParams{
+			EmployeeID: line.EmployeeID, DateFrom: line.PeriodStart, DateTo: line.PeriodEnd,
+		}); herr == nil && len(hol) > 0 {
+			window += fmt.Sprintf(", termasuk %d hari libur nasional", len(hol))
+		}
+	}
+	base := fmt.Sprintf("%d hari hadir (%s) × %s", days, window, service.FormatRupiah(wc.Amount))
+	switch {
+	case full == c.Amount:
+		return []string{base + " = " + service.FormatRupiah(c.Amount)}
+	case wc.ComponentGradeLinked && c.Amount < full:
+		return []string{fmt.Sprintf("%s = %s, dibayar %d%% sesuai grade = %s",
+			base, service.FormatRupiah(full), c.Amount*100/full, service.FormatRupiah(c.Amount))}
+	}
+	return nil
+}
+
+// holidayMealDetails explains the holiday extra: days × daily uang makan ×
+// (multiplier − 1), with the holidays worked. weekendNote names holidays
+// worked on a Saturday/Sunday, which earn no extra (Kebijakan HRD: Monday–
+// Friday only); it is "" when there were none.
+func (h *PayslipHandler) holidayMealDetails(ctx context.Context, line *db.GetPayrollLineForPayslipRow) (details []string, weekendNote string) {
+	hol, err := h.queries.ListPresentHolidays(ctx, &db.ListPresentHolidaysParams{
+		EmployeeID: line.EmployeeID, DateFrom: line.PeriodStart, DateTo: line.PeriodEnd,
+	})
+	if err != nil {
+		hol = nil
+	}
+	var weekday, weekend []string
+	for _, x := range hol {
+		if x.IsWeekday {
+			weekday = append(weekday, holidayDateLabel(x))
+		} else {
+			weekend = append(weekend, holidayDateLabel(x))
+		}
+	}
+	if len(weekend) > 0 {
+		weekendNote = "Libur Sabtu/Minggu tidak mendapat tambahan: " + strings.Join(weekend, "; ") + "."
+	}
+	if line.PublicHolidayAmount == 0 {
+		return nil, weekendNote
+	}
+
+	days := numericFloat(line.PublicHolidayDays)
+	rate := line.PublicHolidayRate
+	if days > 0 && rate > 0 {
+		// The extra factor (multiplier − 1) as it was frozen on the line.
+		extra := float64(line.PublicHolidayAmount) / (days * float64(rate))
+		extra = float64(int64(extra*100+0.5)) / 100
+		formula := fmt.Sprintf("%s hari × %s × %s = %s",
+			trimDays(line.PublicHolidayDays), service.FormatRupiah(rate), formatFactor(extra), service.FormatRupiah(line.PublicHolidayAmount))
+		// Dates only when they still match the frozen day count.
+		if len(weekday) > 0 && float64(len(weekday)) == days {
+			formula += " · " + strings.Join(weekday, "; ")
+		}
+		details = append(details, formula, fmt.Sprintf(
+			"Libur nasional Senin–Jumat yang dikerjakan: gaji hari biasa, uang makan harian %s× (1× di Uang Makan, %s× di sini).",
+			formatFactor(extra+1), formatFactor(extra)))
+	}
+	if weekendNote != "" {
+		details = append(details, weekendNote)
+	}
+	return details, ""
 }

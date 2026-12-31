@@ -80,6 +80,17 @@ func TestPayslipPanelFitsA5Half(t *testing.T) {
 		d.Deductions = append(d.Deductions, PayslipLineItem{Label: fmt.Sprintf("Potongan Tambahan %d", i+1), Amount: 50000})
 	}
 	d.DailyPaid = append(d.DailyPaid, PayslipLineItem{Label: "Uang Transport Harian (24 hari)", Amount: 240000})
+	// The uang makan breakdown the handler adds (rate × days, holiday extra,
+	// dates worked, weekend holidays not counted) must fit as well.
+	d.DailyPaid[0].Details = []string{
+		"24 hari hadir (26 Nov – 25 Des, termasuk 3 hari libur nasional) × Rp 20.000 = Rp 480.000",
+	}
+	d.DailyPaid = append(d.DailyPaid, PayslipLineItem{Label: "Uang Makan Libur Nasional — tambahan (2 hari)", Amount: 40000,
+		Details: []string{
+			"2 hari × Rp 20.000 × 1 = Rp 40.000 · Sel 1 Des — Libur Contoh; Jum 25 Des — Hari Raya Natal",
+			"Libur nasional Senin–Jumat yang dikerjakan: gaji hari biasa, uang makan harian 2× (1× di Uang Makan, 1× di sini).",
+			"Libur Sabtu/Minggu tidak mendapat tambahan: Min 20 Des — Libur Contoh.",
+		}})
 	d.Kasbons = []PayslipKasbon{
 		{Number: "KSB-2026-0001", Amount: 500000, Deducted: 250000, Remaining: 250000},
 		{Number: "KSB-2026-0002", Amount: 300000, Deducted: 150000, Remaining: 150000},

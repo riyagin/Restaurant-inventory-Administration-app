@@ -19,6 +19,10 @@ import (
 type PayslipLineItem struct {
 	Label  string
 	Amount int64
+	// Details are explanation lines printed small under the row: how the amount
+	// was worked out (e.g. "22 hari hadir × Rp 25.000"). Only the cash-paid
+	// block (DailyPaid) prints them.
+	Details []string
 }
 
 // PayslipData is the fully-resolved, DB-free input to BuildPayslipPDF. The handler
@@ -96,6 +100,10 @@ type PayslipKasbon struct {
 
 // formatRupiah renders a whole-rupiah amount in id-ID style, e.g. 1500000 ->
 // "Rp 1.500.000". Negative values keep the sign before the currency prefix.
+// FormatRupiah is formatRupiah for callers outside the package (the payslip
+// handler's breakdown lines).
+func FormatRupiah(n int64) string { return formatRupiah(n) }
+
 func formatRupiah(n int64) string {
 	neg := n < 0
 	if neg {
@@ -322,8 +330,19 @@ func drawPayslipPanel(pdf *fpdf.Fpdf, d PayslipData, originX float64) float64 {
 		pdf.SetFont("Arial", "", 7)
 		for _, it := range d.DailyPaid {
 			pdf.SetX(left)
+			pdf.SetFont("Arial", "", 7)
 			pdf.CellFormat(contentW-amtW, 4.2, tr(fitText(pdf, it.Label, contentW-amtW-1)), "", 0, "L", false, 0, "")
 			pdf.CellFormat(amtW, 4.2, formatRupiah(it.Amount), "", 1, "R", false, 0, "")
+			if len(it.Details) > 0 {
+				pdf.SetFont("Arial", "", 6)
+				pdf.SetTextColor(90, 90, 90)
+				for _, line := range it.Details {
+					pdf.SetX(left + 3)
+					pdf.MultiCell(contentW-3, 2.7, tr(line), "", "L", false)
+				}
+				pdf.SetTextColor(0, 0, 0)
+				pdf.Ln(0.4)
+			}
 		}
 		if len(d.DailyPaid) > 1 {
 			pdf.SetX(left)

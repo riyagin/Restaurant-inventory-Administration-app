@@ -49,6 +49,19 @@ WHERE ar.employee_id = @employee_id
   AND ar.status = 'present'
   AND EXTRACT(ISODOW FROM ar.date) BETWEEN 1 AND 5;
 
+-- name: ListPresentHolidays :many
+-- Public holidays the employee worked in the window, for the payslip's uang
+-- makan breakdown. is_weekday marks the Monday–Friday ones, the only days
+-- CountPresentOnWeekdayHolidays counts towards the holiday extra.
+SELECT ar.date, ph.name,
+       (EXTRACT(ISODOW FROM ar.date) BETWEEN 1 AND 5)::bool AS is_weekday
+FROM attendance_records ar
+JOIN public_holidays ph ON ph.date = ar.date
+WHERE ar.employee_id = @employee_id
+  AND ar.date >= @date_from::date AND ar.date <= @date_to::date
+  AND ar.status = 'present'
+ORDER BY ar.date;
+
 -- name: SetPayrollLineHolidayRate :exec
 UPDATE payroll_lines SET public_holiday_rate = $2 WHERE id = $1;
 

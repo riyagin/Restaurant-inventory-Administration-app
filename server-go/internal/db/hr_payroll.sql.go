@@ -559,10 +559,12 @@ SELECT
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction,
     l.unused_leave_days, l.unused_leave_amount,
+    l.wage_structure_id, l.public_holiday_rate,
     e.full_name AS employee_name, e.employee_code, e.join_date,
     pos.name AS position_name,
     b.name   AS branch_name,
-    p.period_month, p.status AS period_status
+    p.period_month, p.status AS period_status,
+    p.start_date AS period_start, p.end_date AS period_end
 FROM payroll_lines l
 JOIN payroll_periods p ON p.id = l.payroll_period_id
 JOIN employees e       ON e.id = l.employee_id
@@ -599,6 +601,8 @@ type GetPayrollLineForPayslipRow struct {
 	AttendanceCutDeduction  int64          `json:"attendance_cut_deduction"`
 	UnusedLeaveDays         int32          `json:"unused_leave_days"`
 	UnusedLeaveAmount       int64          `json:"unused_leave_amount"`
+	WageStructureID         pgtype.UUID    `json:"wage_structure_id"`
+	PublicHolidayRate       int64          `json:"public_holiday_rate"`
 	EmployeeName            string         `json:"employee_name"`
 	EmployeeCode            string         `json:"employee_code"`
 	JoinDate                pgtype.Date    `json:"join_date"`
@@ -606,6 +610,8 @@ type GetPayrollLineForPayslipRow struct {
 	BranchName              pgtype.Text    `json:"branch_name"`
 	PeriodMonth             pgtype.Date    `json:"period_month"`
 	PeriodStatus            string         `json:"period_status"`
+	PeriodStart             pgtype.Date    `json:"period_start"`
+	PeriodEnd               pgtype.Date    `json:"period_end"`
 }
 
 // ── Payslip rendering (prompt 09) ────────────────────────────────────────────
@@ -643,6 +649,8 @@ func (q *Queries) GetPayrollLineForPayslip(ctx context.Context, id pgtype.UUID) 
 		&i.AttendanceCutDeduction,
 		&i.UnusedLeaveDays,
 		&i.UnusedLeaveAmount,
+		&i.WageStructureID,
+		&i.PublicHolidayRate,
 		&i.EmployeeName,
 		&i.EmployeeCode,
 		&i.JoinDate,
@@ -650,6 +658,8 @@ func (q *Queries) GetPayrollLineForPayslip(ctx context.Context, id pgtype.UUID) 
 		&i.BranchName,
 		&i.PeriodMonth,
 		&i.PeriodStatus,
+		&i.PeriodStart,
+		&i.PeriodEnd,
 	)
 	return &i, err
 }

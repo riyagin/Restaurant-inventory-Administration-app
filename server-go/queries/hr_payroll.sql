@@ -291,10 +291,12 @@ SELECT
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction,
     l.unused_leave_days, l.unused_leave_amount,
+    l.wage_structure_id, l.public_holiday_rate,
     e.full_name AS employee_name, e.employee_code, e.join_date,
     pos.name AS position_name,
     b.name   AS branch_name,
-    p.period_month, p.status AS period_status
+    p.period_month, p.status AS period_status,
+    p.start_date AS period_start, p.end_date AS period_end
 FROM payroll_lines l
 JOIN payroll_periods p ON p.id = l.payroll_period_id
 JOIN employees e       ON e.id = l.employee_id

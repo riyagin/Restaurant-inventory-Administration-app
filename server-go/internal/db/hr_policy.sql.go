@@ -419,6 +419,52 @@ func (q *Queries) ListPayslipKasbons(ctx context.Context, arg *ListPayslipKasbon
 	return items, nil
 }
 
+const listPresentHolidays = `-- name: ListPresentHolidays :many
+SELECT ar.date, ph.name,
+       (EXTRACT(ISODOW FROM ar.date) BETWEEN 1 AND 5)::bool AS is_weekday
+FROM attendance_records ar
+JOIN public_holidays ph ON ph.date = ar.date
+WHERE ar.employee_id = $1
+  AND ar.date >= $2::date AND ar.date <= $3::date
+  AND ar.status = 'present'
+ORDER BY ar.date
+`
+
+type ListPresentHolidaysParams struct {
+	EmployeeID pgtype.UUID `json:"employee_id"`
+	DateFrom   pgtype.Date `json:"date_from"`
+	DateTo     pgtype.Date `json:"date_to"`
+}
+
+type ListPresentHolidaysRow struct {
+	Date      pgtype.Date `json:"date"`
+	Name      string      `json:"name"`
+	IsWeekday bool        `json:"is_weekday"`
+}
+
+// Public holidays the employee worked in the window, for the payslip's uang
+// makan breakdown. is_weekday marks the Monday–Friday ones, the only days
+// CountPresentOnWeekdayHolidays counts towards the holiday extra.
+func (q *Queries) ListPresentHolidays(ctx context.Context, arg *ListPresentHolidaysParams) ([]*ListPresentHolidaysRow, error) {
+	rows, err := q.db.Query(ctx, listPresentHolidays, arg.EmployeeID, arg.DateFrom, arg.DateTo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListPresentHolidaysRow
+	for rows.Next() {
+		var i ListPresentHolidaysRow
+		if err := rows.Scan(&i.Date, &i.Name, &i.IsWeekday); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listViolationDetailsForRange = `-- name: ListViolationDetailsForRange :many
 
 SELECT pv.date,
