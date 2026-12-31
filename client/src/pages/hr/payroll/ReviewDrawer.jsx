@@ -148,9 +148,9 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
               <DeductionsPanel data={data} editable={editable} onChanged={reloadCuts} />
 
               <section style={{ marginBottom: 16 }}>
-                <h3 style={{ fontSize: 14, color: '#667', margin: '0 0 6px' }}>Permintaan Lembur</h3>
+                <h3 style={{ fontSize: 14, color: '#667', margin: '0 0 6px' }}>Permintaan Lembur Disetujui</h3>
                 {overtimeRequests.length === 0 ? (
-                  <div style={{ fontSize: 13, color: '#889' }}>Tidak ada permintaan lembur pada periode ini.</div>
+                  <div style={{ fontSize: 13, color: '#889' }}>Tidak ada permintaan lembur yang disetujui pada periode ini.</div>
                 ) : (
                   <>
                     <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>

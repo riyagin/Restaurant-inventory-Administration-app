@@ -40,8 +40,12 @@ WHERE employee_id = $1
   AND status = 'approved';
 
 -- name: ListOvertimeRequestsForEmployee :many
-SELECT id, employee_id, date, hours, reason, created_by, created_at
+-- The requests a payroll line pays: APPROVED only, the same rows
+-- SumOvertimeHoursForEmployee totals (pending, rejected and cancelled ones
+-- pay nothing and must not be listed as if they did).
+SELECT id, employee_id, date, hours, reason, status, created_by, created_at
 FROM overtime_requests
 WHERE employee_id = $1
   AND date >= $2 AND date <= $3
+  AND status = 'approved'
 ORDER BY date;

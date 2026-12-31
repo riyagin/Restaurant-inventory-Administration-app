@@ -207,10 +207,11 @@ func (q *Queries) GetOvertimeRequestByID(ctx context.Context, id pgtype.UUID) (*
 }
 
 const listOvertimeRequestsForEmployee = `-- name: ListOvertimeRequestsForEmployee :many
-SELECT id, employee_id, date, hours, reason, created_by, created_at
+SELECT id, employee_id, date, hours, reason, status, created_by, created_at
 FROM overtime_requests
 WHERE employee_id = $1
   AND date >= $2 AND date <= $3
+  AND status = 'approved'
 ORDER BY date
 `
 
@@ -226,10 +227,14 @@ type ListOvertimeRequestsForEmployeeRow struct {
 	Date       pgtype.Date        `json:"date"`
 	Hours      pgtype.Numeric     `json:"hours"`
 	Reason     pgtype.Text        `json:"reason"`
+	Status     string             `json:"status"`
 	CreatedBy  pgtype.UUID        `json:"created_by"`
 	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
+// The requests a payroll line pays: APPROVED only, the same rows
+// SumOvertimeHoursForEmployee totals (pending, rejected and cancelled ones
+// pay nothing and must not be listed as if they did).
 func (q *Queries) ListOvertimeRequestsForEmployee(ctx context.Context, arg *ListOvertimeRequestsForEmployeeParams) ([]*ListOvertimeRequestsForEmployeeRow, error) {
 	rows, err := q.db.Query(ctx, listOvertimeRequestsForEmployee, arg.EmployeeID, arg.Date, arg.Date_2)
 	if err != nil {
@@ -245,6 +250,7 @@ func (q *Queries) ListOvertimeRequestsForEmployee(ctx context.Context, arg *List
 			&i.Date,
 			&i.Hours,
 			&i.Reason,
+			&i.Status,
 			&i.CreatedBy,
 			&i.CreatedAt,
 		); err != nil {
