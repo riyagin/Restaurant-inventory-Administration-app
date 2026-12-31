@@ -87,7 +87,13 @@ func SlotVerified(at pgtype.Timestamptz, src, timeSource pgtype.Text) bool {
 // read; q is used for the Alpha allowance (same connection or pool).
 func GetAttendanceHistory(ctx context.Context, conn db.DBTX, q *db.Queries, employeeID pgtype.UUID, today time.Time) (*AttendanceHistory, error) {
 	to := dateOnlyUTC(today)
-	from := to.AddDate(0, 0, -(HistoryWindowDays - 1))
+	return GetAttendanceHistoryRange(ctx, conn, q, employeeID, to.AddDate(0, 0, -(HistoryWindowDays-1)), to)
+}
+
+// GetAttendanceHistoryRange is the same history over [from, to] (inclusive),
+// for HR screens that page by month.
+func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries, employeeID pgtype.UUID, from, to time.Time) (*AttendanceHistory, error) {
+	from, to = dateOnlyUTC(from), dateOnlyUTC(to)
 
 	rows, err := conn.Query(ctx, `
 		SELECT d::date,

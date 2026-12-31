@@ -73,9 +73,19 @@ export function HistoryButton({ onClick, emphasis }) {
   );
 }
 
+// A day's change waiting for approval, under its status.
+export function PendingNote({ p }) {
+  return (
+    <div style={{ marginTop: '0.2rem', fontSize: '0.74rem', color: '#8a5a00' }} title={p.reason}>
+      Menunggu: <strong>{pendingText(p)}</strong>
+    </div>
+  );
+}
+
 // ── the change form ─────────────────────────────────────────────────────────
 
-function ChangeStatusForm({ employee, day, shifts, applyDirectly, onClose, onSaved, onPickLeave }) {
+// Exported for the employee page's Absensi tab, which edits the same days.
+export function ChangeStatusForm({ employee, day, shifts, applyDirectly, onClose, onSaved, onPickLeave }) {
   const current = day.status || '';
   const initialKind = current === 'absent' || !current ? 'present' : 'late';
   const [kind, setKind] = useState(initialKind);
@@ -323,11 +333,7 @@ export default function AttendanceStatusDialog({ employee, onClose, onChanged })
                       <td style={{ whiteSpace: 'nowrap' }}>{d.check_out ? <>{fmtTime(d.check_out)} <SourceBadge source={d.check_out_source} /></> : <span style={{ color: '#ccc' }}>—</span>}</td>
                       <td>
                         {d.status ? <StatusChip status={d.status} /> : <span style={{ color: '#aab', fontSize: '0.8rem' }}>Tidak ada catatan</span>}
-                        {p && (
-                          <div style={{ marginTop: '0.2rem', fontSize: '0.74rem', color: '#8a5a00' }} title={p.reason}>
-                            Menunggu: <strong>{pendingText(p)}</strong>
-                          </div>
-                        )}
+                        {p && <PendingNote p={p} />}
                       </td>
                       <td style={{ fontSize: '0.8rem' }}>
                         {notes.length === 0 ? <span style={{ color: '#ccc' }}>—</span> : notes.map((n, i) => (

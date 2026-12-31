@@ -31,9 +31,12 @@ func NewAttendanceHandler(pool *pgxpool.Pool, queries *db.Queries) *AttendanceHa
 	}
 }
 
-// List — GET /api/hr/attendance?date_from=&date_to=&branch_id=&employee_id=&status=&source=&anomaly_only=
+// List — GET /api/hr/attendance?date_from=&date_to=&branch_id=&employee_id=&status=&source=&anomaly_only=&include_inactive=
 const noShiftSQL = `(ar.status = 'present' AND ar.served_shift_id IS NULL AND NOT EXISTS (
 		SELECT 1 FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))`
+
+// notLeftSQL keeps a record of an employee who had not left by its date.
+const notLeftSQL = `(e.status = 'active' OR (e.resign_date IS NOT NULL AND ar.date <= e.resign_date))`
 
 func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -65,6 +68,13 @@ func (h *AttendanceHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	if v := strings.TrimSpace(q.Get("employee_id")); v != "" {
 		add("ar.employee_id = $%d::uuid", v)
+	} else if !strings.EqualFold(q.Get("include_inactive"), "true") {
+		// The attendance lists (dashboard, grid, Koreksi Kehadiran) show the
+		// people still working here: a resigned / inactive employee drops out
+		// after their resign date (the days up to it stay, for their last
+		// payroll), and entirely when no resign date was recorded. One
+		// employee's own history (employee_id) is always complete.
+		conds = append(conds, notLeftSQL)
 	}
 	if v := strings.TrimSpace(q.Get("status")); v != "" && v != "all" {
 		add("ar.status = $%d", v)

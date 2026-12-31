@@ -265,4 +265,27 @@ func TestAttendanceStatusChange(t *testing.T) {
 	if !seen["2026-11-05"] || !seen["2026-11-06"] {
 		t.Errorf("history window missing days: %v", seen)
 	}
+
+	// A month range (the employee page's Absensi tab), and its cap.
+	getHistory := func(q string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/?"+q, http.NoBody)
+		rc := chi.NewRouteContext()
+		rc.URLParams.Add("id", empID.String())
+		rr := httptest.NewRecorder()
+		h.History(rr, req.WithContext(context.WithValue(adminCtx, chi.RouteCtxKey, rc)))
+		return rr
+	}
+	mr := getHistory("from=2026-11-01&to=2026-11-30")
+	var month struct {
+		From string     `json:"from"`
+		To   string     `json:"to"`
+		Days []struct{} `json:"days"`
+	}
+	decodeJSON(t, mr, &month)
+	if mr.Code != http.StatusOK || month.From != "2026-11-01" || month.To != "2026-11-30" || len(month.Days) != 30 {
+		t.Errorf("month range: %d %s–%s, %d days", mr.Code, month.From, month.To, len(month.Days))
+	}
+	if rr := getHistory("from=2026-08-01&to=2026-11-30"); rr.Code != http.StatusBadRequest {
+		t.Errorf("over-long range: %d, want 400", rr.Code)
+	}
 }

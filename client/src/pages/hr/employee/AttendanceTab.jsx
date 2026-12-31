@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getAttendance, getEmployeePerformance } from '../../../api';
+import {
+  getAttendance, getEmployeePerformance, getAttendanceStatusHistory, cancelAttendanceStatusRequest,
+} from '../../../api';
 import { StatusChip, SourceBadge, AnomalyChips, fmtTime } from '../AttendanceDashboard';
 import { isLeaveSwap, statusLabelOf } from '../attendanceStatus';
-import { fmtDateTime, ymd } from '../../../time';
+import { fmtDateTime, ymd, todayWIB } from '../../../time';
+import { ChangeStatusForm, PendingNote } from '../AttendanceStatusDialog';
+import ToLeaveDialog from '../ToLeaveDialog';
 import { perfScoreColor } from './shared';
 
 const STATUS_PRINT_LABELS = { present: 'Hadir', absent: 'Absen', leave: 'Libur', holiday: 'Libur Nasional' };
@@ -112,11 +116,20 @@ export function AttendanceTab({ employeeId, employee }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [perf, setPerf] = useState(null);
+  // Every day of the month up to today, with what may be changed on it
+  // (Ubah Status Kehadiran — same form and rules as the attendance dashboard).
+  const [hist, setHist] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [editDay, setEditDay] = useState(null);
+  const [leaveDay, setLeaveDay] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [busyId, setBusyId] = useState('');
 
   useEffect(() => {
     const [y, m] = month.split('-').map(Number);
     const from = `${month}-01`;
     const to = ymd(new Date(y, m, 0)); // last day of month (toISOString would give the day before in WIB)
+    const today = todayWIB();
     setLoading(true);
     getAttendance({ employee_id: employeeId, date_from: from, date_to: to })
       .then(r => setRows(r.data?.data || []))
@@ -125,7 +138,28 @@ export function AttendanceTab({ employeeId, employee }) {
     getEmployeePerformance(employeeId, { month })
       .then(r => setPerf(r.data))
       .catch(() => setPerf(null));
-  }, [employeeId, month]);
+    if (from <= today) {
+      getAttendanceStatusHistory(employeeId, { from, to: to < today ? to : today })
+        .then(r => setHist({ ...r.data, month }))
+        .catch(() => setHist(null));
+    }
+  }, [employeeId, month, reloadKey]);
+
+  const changed = (text) => { setMsg(text); setReloadKey(k => k + 1); };
+  const cancelPending = async (p) => {
+    setBusyId(p.id); setMsg('');
+    try {
+      await cancelAttendanceStatusRequest(p.id, '');
+      changed('Pengajuan perubahan status dibatalkan.');
+    } catch (e) {
+      setMsg(e?.response?.data?.error || 'Gagal membatalkan pengajuan.');
+    } finally {
+      setBusyId('');
+    }
+  };
+  const recByDate = Object.fromEntries(rows.map(r => [String(r.date).slice(0, 10), r]));
+  // A month that has not started has no days; a stale month's history is not shown.
+  const days = `${month}-01` > todayWIB() ? [] : hist?.month === month ? hist.days : null;
 
   const score = perf?.score ?? 100;
   const violCount = perf?.violations?.length ?? 0;
@@ -159,8 +193,59 @@ export function AttendanceTab({ employeeId, employee }) {
         <div style={{ fontSize: '0.85rem', color: '#667' }}>{violCount} pelanggaran</div>
         <Link to="/hr/performance" style={{ marginLeft: 'auto', fontSize: '0.85rem' }}>Lihat rincian evaluasi →</Link>
       </div>
-      {loading ? (
+      {days && days.length > 0 && (
+        <p style={{ fontSize: '0.8rem', color: '#667', margin: '0 0 0.6rem' }}>
+          <strong>Ubah</strong> mengubah status hari tanpa data absen (Hadir / Terlambat / Hadir Tanpa Absen / Alpa / Libur)
+          dan dapat mengatur shift hari itu.{' '}
+          {hist.apply_directly
+            ? <strong style={{ color: '#2e7d32' }}>Superuser: langsung diterapkan.</strong>
+            : <strong style={{ color: '#a06800' }}>Perubahan menunggu persetujuan manajer.</strong>}
+        </p>
+      )}
+      {msg && <div style={{ background: '#e8f5e9', color: '#1b5e20', padding: '0.5rem 0.75rem', borderRadius: 6, fontSize: '0.85rem', marginBottom: '0.6rem' }}>{msg}</div>}
+      {loading && !days ? (
         <p style={{ color: '#888', textAlign: 'center', padding: '1.5rem' }}>Memuat…</p>
+      ) : days ? (
+        days.length === 0 ? (
+          <p style={{ color: '#888', textAlign: 'center', padding: '1.5rem' }}>Bulan ini belum berjalan.</p>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table>
+              <thead>
+                <tr><th>Tanggal</th><th>Shift</th><th>Masuk</th><th>Pulang</th><th>Status</th><th>Anomali</th><th style={{ textAlign: 'right' }}>Aksi</th></tr>
+              </thead>
+              <tbody>
+                {days.map(d => {
+                  const r = recByDate[d.date];
+                  const p = d.pending_request;
+                  const absent = d.status === 'absent';
+                  return (
+                    <tr key={d.date} style={{ background: p ? '#fffbe9' : absent ? '#fff7f7' : undefined }}>
+                      <td style={{ whiteSpace: 'nowrap' }}>{new Date(`${d.date}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: '2-digit', month: 'short' })}</td>
+                      <td style={{ fontSize: '0.8rem', color: '#556' }}>{d.shift || <span style={{ color: '#bbb' }}>—</span>}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{d.check_in ? <>{fmtTime(d.check_in)} <SourceBadge source={d.check_in_source} /></> : <span style={{ color: '#ccc' }}>—</span>}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{d.check_out ? <>{fmtTime(d.check_out)} <SourceBadge source={d.check_out_source} /></> : <span style={{ color: '#ccc' }}>—</span>}</td>
+                      <td>
+                        {d.status ? <StatusChip status={d.status} swap={r?.is_leave_swap} /> : <span style={{ color: '#aab', fontSize: '0.8rem' }}>Tidak ada catatan</span>}
+                        {p && <PendingNote p={p} />}
+                      </td>
+                      <td>{r ? <AnomalyChips record={r} /> : null}</td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {p ? (
+                          <button className="btn btn-sm btn-secondary" disabled={busyId === p.id} onClick={() => cancelPending(p)}>Batalkan Pengajuan</button>
+                        ) : d.editable ? (
+                          <button className={`btn btn-sm ${absent || !d.status ? 'btn-primary' : 'btn-secondary'}`} onClick={() => { setMsg(''); setEditDay(d); }}>Ubah</button>
+                        ) : (
+                          <span style={{ fontSize: '0.74rem', color: '#99a' }}>{d.locked_reason}</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )
       ) : rows.length === 0 ? (
         <p style={{ color: '#888', textAlign: 'center', padding: '1.5rem' }}>Tidak ada catatan kehadiran pada bulan ini.</p>
       ) : (
@@ -184,6 +269,29 @@ export function AttendanceTab({ employeeId, employee }) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {editDay && (
+        <ChangeStatusForm employee={{ id: employeeId, full_name: employee?.full_name }} day={editDay}
+          shifts={hist?.shifts || []} applyDirectly={!!hist?.apply_directly}
+          onClose={() => setEditDay(null)}
+          onPickLeave={() => { setLeaveDay(editDay); setEditDay(null); }}
+          onSaved={(applied) => {
+            setEditDay(null);
+            changed(applied
+              ? 'Status kehadiran diubah dan langsung diterapkan.'
+              : 'Perubahan status diajukan — menunggu persetujuan manajer di Persetujuan.');
+          }} />
+      )}
+      {leaveDay && (
+        <ToLeaveDialog record={{ id: leaveDay.record_id, full_name: employee?.full_name, date: leaveDay.date }}
+          onClose={() => setLeaveDay(null)}
+          onSaved={(approved) => {
+            setLeaveDay(null);
+            changed(approved
+              ? 'Hari diubah menjadi libur — jatah libur, evaluasi dan Rencana Tenaga Kerja diperbarui.'
+              : 'Pengajuan libur dibuat dan menunggu persetujuan manajer; hari tetap Alpa sampai disetujui.');
+          }} />
       )}
     </div>
   );

@@ -65,11 +65,15 @@ type historyDayView struct {
 	Pending      *statusRequestView `json:"pending_request"`
 }
 
-// History — GET /api/hr/attendance/employees/{id}/history?to=YYYY-MM-DD
+// historyMaxRangeDays bounds an explicit ?from= range (a month and a bit).
+const historyMaxRangeDays = 62
+
+// History — GET /api/hr/attendance/employees/{id}/history?from=&to=YYYY-MM-DD
 //
-// The same 30-day window as the employee page (service.GetAttendanceHistory),
-// ending on `to` (default today), with each day's editability and any pending
-// status change.
+// The same builder as the employee page (service.GetAttendanceHistory): by
+// default the 30 days ending on `to` (default today, never later); with `from`,
+// [from, to] up to historyMaxRangeDays. Each day carries its editability and
+// any pending status change.
 func (h *AttendanceStatusHandler) History(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "id"))
 	if err != nil {
@@ -103,7 +107,20 @@ func (h *AttendanceStatusHandler) History(w http.ResponseWriter, r *http.Request
 			to = d
 		}
 	}
-	hist, err := service.GetAttendanceHistory(ctx, h.pool, h.queries, emp, to)
+	from := to.AddDate(0, 0, -(service.HistoryWindowDays - 1))
+	if v := strings.TrimSpace(r.URL.Query().Get("from")); v != "" {
+		d, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			respondError(w, http.StatusBadRequest, "format tanggal tidak valid (YYYY-MM-DD)")
+			return
+		}
+		if d.After(to) || to.Sub(d) > (historyMaxRangeDays-1)*24*time.Hour {
+			respondError(w, http.StatusBadRequest, fmt.Sprintf("rentang riwayat maksimal %d hari", historyMaxRangeDays))
+			return
+		}
+		from = d
+	}
+	hist, err := service.GetAttendanceHistoryRange(ctx, h.pool, h.queries, emp, from, to)
 	if err != nil {
 		log.Printf("attendance status history (emp=%s): %v", id, err)
 		respondError(w, http.StatusInternalServerError, "gagal mengambil riwayat kehadiran")
@@ -126,6 +143,10 @@ func (h *AttendanceStatusHandler) History(w http.ResponseWriter, r *http.Request
 	for _, d := range hist.Days {
 		v := historyDayView{HistoryDay: d, Pending: byDate[d.Date]}
 		v.LockedReason = historyDayLock(d, e.JoinDate)
+		if v.LockedReason == "" && e.Status != "active" &&
+			(!e.ResignDate.Valid || d.Date > e.ResignDate.Time.Format("2006-01-02")) {
+			v.LockedReason = "Karyawan sudah keluar"
+		}
 		v.Editable = v.LockedReason == ""
 		days = append(days, v)
 	}

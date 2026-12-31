@@ -120,6 +120,14 @@ func StatusChangeBlockedReason(ctx context.Context, q *db.Queries, conn db.DBTX,
 	if e.JoinDate.Valid && date.Before(dateOnly(e.JoinDate.Time)) {
 		return nil, blocked("tanggal sebelum karyawan bergabung")
 	}
+	if e.Status != "active" {
+		if !e.ResignDate.Valid {
+			return nil, blocked("karyawan sudah tidak aktif")
+		}
+		if date.After(dateOnly(e.ResignDate.Time)) {
+			return nil, blocked("tanggal setelah karyawan keluar")
+		}
+	}
 
 	pgDate := pgtype.Date{Time: date, Valid: true}
 	rec, err := q.GetAttendanceRecordByEmployeeDate(ctx, &db.GetAttendanceRecordByEmployeeDateParams{EmployeeID: emp, Date: pgDate})
