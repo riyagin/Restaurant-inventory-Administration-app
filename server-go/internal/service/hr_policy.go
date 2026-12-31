@@ -93,13 +93,18 @@ func ResolvePayrollPeriodBounds(ctx context.Context, q *db.Queries, month time.T
 
 // ── Current performance score (shown on kasbon review) ───────────────────────
 
-// CurrentMonthScore is the employee's running score for the month containing
-// date: 100 when nothing has been evaluated yet (everyone starts the month at
-// 100 points).
+// CurrentMonthScore is the employee's running score for the points period
+// containing date: 100 when nothing has been evaluated yet (everyone starts the
+// period at 100 points).
 func CurrentMonthScore(ctx context.Context, q *db.Queries, employeeID pgtype.UUID, date time.Time) (int, error) {
+	cutoff, err := LeaveCutoffDay(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	label, _, _ := PointPeriod(date, cutoff)
 	s, err := q.GetPerformanceScore(ctx, &db.GetPerformanceScoreParams{
 		EmployeeID:  employeeID,
-		PeriodMonth: pgtype.Date{Time: FirstOfMonth(date), Valid: true},
+		PeriodMonth: pgtype.Date{Time: label, Valid: true},
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

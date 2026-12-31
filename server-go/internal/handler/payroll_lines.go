@@ -122,18 +122,23 @@ func (h *PayrollHandler) GetLineReview(w http.ResponseWriter, r *http.Request) {
 		components = []*db.PayrollLineComponent{}
 	}
 
-	monthDate := pgtype.Date{Time: period.PeriodMonth.Time, Valid: true}
 	attendance, _ := h.queries.GetAttendanceSummaryForMonth(ctx, &db.GetAttendanceSummaryForMonthParams{
 		EmployeeID: line.EmployeeID,
 		Date:       period.StartDate,
 		Date_2:     period.EndDate,
 	})
-	violations, _ := h.queries.ListViolationsForEmployeeMonth(ctx, &db.ListViolationsForEmployeeMonthParams{
-		EmployeeID: line.EmployeeID,
-		Date:       monthDate,
-	})
+	// Violations behind the line's score: the points period of the line's month
+	// (cut-off window, same as the pay cuts).
+	var violations []*db.ListViolationsForEmployeePeriodRow
+	if pFrom, pTo, perr := service.PointPeriodRangeFor(ctx, h.queries, period.PeriodMonth.Time); perr == nil {
+		violations, _ = h.queries.ListViolationsForEmployeePeriod(ctx, &db.ListViolationsForEmployeePeriodParams{
+			EmployeeID: line.EmployeeID,
+			FromDate:   pgtype.Date{Time: pFrom, Valid: true},
+			ToDate:     pgtype.Date{Time: pTo, Valid: true},
+		})
+	}
 	if violations == nil {
-		violations = []*db.ListViolationsForEmployeeMonthRow{}
+		violations = []*db.ListViolationsForEmployeePeriodRow{}
 	}
 	installments, _ := service.GetPendingInstallments(ctx, h.queries, line.EmployeeID, period.PeriodMonth.Time)
 	if installments == nil {

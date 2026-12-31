@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countAbsentDaysBeforeInMonth = `-- name: CountAbsentDaysBeforeInMonth :one
+const countAbsentDaysBeforeInPeriod = `-- name: CountAbsentDaysBeforeInPeriod :one
 SELECT COUNT(*)
 FROM attendance_records
 WHERE employee_id = $1
@@ -20,17 +20,17 @@ WHERE employee_id = $1
   AND date < $3
 `
 
-type CountAbsentDaysBeforeInMonthParams struct {
-	EmployeeID pgtype.UUID `json:"employee_id"`
-	MonthStart pgtype.Date `json:"month_start"`
-	BeforeDate pgtype.Date `json:"before_date"`
+type CountAbsentDaysBeforeInPeriodParams struct {
+	EmployeeID  pgtype.UUID `json:"employee_id"`
+	PeriodStart pgtype.Date `json:"period_start"`
+	BeforeDate  pgtype.Date `json:"before_date"`
 }
 
-// Number of 'absent' attendance days the employee already has in the month,
-// strictly before `before_date`. Used to apply the monthly absence grace: the
-// first N absent days each month carry no performance violation.
-func (q *Queries) CountAbsentDaysBeforeInMonth(ctx context.Context, arg *CountAbsentDaysBeforeInMonthParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countAbsentDaysBeforeInMonth, arg.EmployeeID, arg.MonthStart, arg.BeforeDate)
+// Number of 'absent' attendance days the employee already has in the points
+// period, strictly before `before_date`. Used to apply the absence grace: the
+// first N absent days of each period carry no performance violation.
+func (q *Queries) CountAbsentDaysBeforeInPeriod(ctx context.Context, arg *CountAbsentDaysBeforeInPeriodParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countAbsentDaysBeforeInPeriod, arg.EmployeeID, arg.PeriodStart, arg.BeforeDate)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -63,23 +63,31 @@ func (q *Queries) CountConsecutiveAbsentDays(ctx context.Context, arg *CountCons
 	return count, err
 }
 
-const countPolicyOccurrencesInMonth = `-- name: CountPolicyOccurrencesInMonth :one
+const countPolicyOccurrencesInPeriod = `-- name: CountPolicyOccurrencesInPeriod :one
 SELECT COUNT(*)
 FROM performance_violations
 WHERE policy_id = $1
   AND employee_id = $2
   AND date >= $3
-  AND date < ($3::date + INTERVAL '1 month')
+  AND date < $4
 `
 
-type CountPolicyOccurrencesInMonthParams struct {
+type CountPolicyOccurrencesInPeriodParams struct {
 	PolicyID   pgtype.UUID `json:"policy_id"`
 	EmployeeID pgtype.UUID `json:"employee_id"`
-	Date       pgtype.Date `json:"date"`
+	FromDate   pgtype.Date `json:"from_date"`
+	ToDate     pgtype.Date `json:"to_date"`
 }
 
-func (q *Queries) CountPolicyOccurrencesInMonth(ctx context.Context, arg *CountPolicyOccurrencesInMonthParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countPolicyOccurrencesInMonth, arg.PolicyID, arg.EmployeeID, arg.Date)
+// Violations of one policy in the employee's points period [from_date, to_date)
+// (the payroll period: cut-off+1 of M-1 → cut-off of M, service.PointPeriodRange).
+func (q *Queries) CountPolicyOccurrencesInPeriod(ctx context.Context, arg *CountPolicyOccurrencesInPeriodParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPolicyOccurrencesInPeriod,
+		arg.PolicyID,
+		arg.EmployeeID,
+		arg.FromDate,
+		arg.ToDate,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -487,7 +495,7 @@ func (q *Queries) ListPerformancePolicies(ctx context.Context) ([]*PerformancePo
 	return items, nil
 }
 
-const listViolationsForEmployeeMonth = `-- name: ListViolationsForEmployeeMonth :many
+const listViolationsForEmployeePeriod = `-- name: ListViolationsForEmployeePeriod :many
 SELECT v.id, v.employee_id, v.policy_id, v.attendance_record_id, v.date, v.points,
        v.source, v.note, v.created_by, v.created_at,
        p.name AS policy_name, p.rule_type AS rule_type
@@ -495,16 +503,17 @@ FROM performance_violations v
 LEFT JOIN performance_policies p ON p.id = v.policy_id
 WHERE v.employee_id = $1
   AND v.date >= $2
-  AND v.date < ($2::date + INTERVAL '1 month')
+  AND v.date < $3
 ORDER BY v.date, v.created_at
 `
 
-type ListViolationsForEmployeeMonthParams struct {
+type ListViolationsForEmployeePeriodParams struct {
 	EmployeeID pgtype.UUID `json:"employee_id"`
-	Date       pgtype.Date `json:"date"`
+	FromDate   pgtype.Date `json:"from_date"`
+	ToDate     pgtype.Date `json:"to_date"`
 }
 
-type ListViolationsForEmployeeMonthRow struct {
+type ListViolationsForEmployeePeriodRow struct {
 	ID                 pgtype.UUID        `json:"id"`
 	EmployeeID         pgtype.UUID        `json:"employee_id"`
 	PolicyID           pgtype.UUID        `json:"policy_id"`
@@ -519,15 +528,15 @@ type ListViolationsForEmployeeMonthRow struct {
 	RuleType           pgtype.Text        `json:"rule_type"`
 }
 
-func (q *Queries) ListViolationsForEmployeeMonth(ctx context.Context, arg *ListViolationsForEmployeeMonthParams) ([]*ListViolationsForEmployeeMonthRow, error) {
-	rows, err := q.db.Query(ctx, listViolationsForEmployeeMonth, arg.EmployeeID, arg.Date)
+func (q *Queries) ListViolationsForEmployeePeriod(ctx context.Context, arg *ListViolationsForEmployeePeriodParams) ([]*ListViolationsForEmployeePeriodRow, error) {
+	rows, err := q.db.Query(ctx, listViolationsForEmployeePeriod, arg.EmployeeID, arg.FromDate, arg.ToDate)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []*ListViolationsForEmployeeMonthRow
+	var items []*ListViolationsForEmployeePeriodRow
 	for rows.Next() {
-		var i ListViolationsForEmployeeMonthRow
+		var i ListViolationsForEmployeePeriodRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.EmployeeID,
@@ -580,21 +589,22 @@ func (q *Queries) SetPerformancePolicyActive(ctx context.Context, arg *SetPerfor
 	return &i, err
 }
 
-const sumViolationPointsInMonth = `-- name: SumViolationPointsInMonth :one
+const sumViolationPointsInPeriod = `-- name: SumViolationPointsInPeriod :one
 SELECT COALESCE(SUM(points), 0)::int AS total
 FROM performance_violations
 WHERE employee_id = $1
   AND date >= $2
-  AND date < ($2::date + INTERVAL '1 month')
+  AND date < $3
 `
 
-type SumViolationPointsInMonthParams struct {
+type SumViolationPointsInPeriodParams struct {
 	EmployeeID pgtype.UUID `json:"employee_id"`
-	Date       pgtype.Date `json:"date"`
+	FromDate   pgtype.Date `json:"from_date"`
+	ToDate     pgtype.Date `json:"to_date"`
 }
 
-func (q *Queries) SumViolationPointsInMonth(ctx context.Context, arg *SumViolationPointsInMonthParams) (int32, error) {
-	row := q.db.QueryRow(ctx, sumViolationPointsInMonth, arg.EmployeeID, arg.Date)
+func (q *Queries) SumViolationPointsInPeriod(ctx context.Context, arg *SumViolationPointsInPeriodParams) (int32, error) {
+	row := q.db.QueryRow(ctx, sumViolationPointsInPeriod, arg.EmployeeID, arg.FromDate, arg.ToDate)
 	var total int32
 	err := row.Scan(&total)
 	return total, err

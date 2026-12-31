@@ -255,6 +255,9 @@ export default function PerformanceDashboard() {
   const [branches, setBranches] = useState([]);
   const [rows, setRows] = useState([]);
   const [allowanceTotal, setAllowanceTotal] = useState(0);
+  // The score labelled `month` covers the points period (payroll cut-off
+  // window, e.g. 26 Nov – 25 Des for Desember), as returned by the server.
+  const [period, setPeriod] = useState(null);
   // Service Charge pot per branch (set on /hr/service-charge) and each member's
   // share. Recomputed by the server from the current scores, so re-evaluating
   // moves the shares: a share someone forfeits goes to the rest of the branch.
@@ -275,8 +278,12 @@ export default function PerformanceDashboard() {
     if (branchId) params.branch_id = branchId;
     if (search.trim()) params.q = search.trim();
     getPerformanceScores(params)
-      .then(r => { setRows(r.data?.data || []); setAllowanceTotal(r.data?.daily_allowance_total || 0); })
-      .catch(() => { setRows([]); setAllowanceTotal(0); })
+      .then(r => {
+        setRows(r.data?.data || []);
+        setAllowanceTotal(r.data?.daily_allowance_total || 0);
+        setPeriod(r.data?.period_start ? { start: r.data.period_start, end: r.data.period_end } : null);
+      })
+      .catch(() => { setRows([]); setAllowanceTotal(0); setPeriod(null); })
       .finally(() => setLoading(false));
     getServiceCharge(branchId ? { month, branch_id: branchId } : { month })
       .then(r => setSc(r.data))
@@ -332,6 +339,11 @@ export default function PerformanceDashboard() {
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', color: '#888' }}>Bulan</label>
             <input type="month" value={month} onChange={e => setMonth(e.target.value)} />
+            {period && (
+              <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '0.2rem' }}>
+                Periode poin: {fmtDate(period.start)} – {fmtDate(period.end)}
+              </div>
+            )}
           </div>
           <div>
             <label style={{ display: 'block', fontSize: '0.75rem', color: '#888' }}>Cabang</label>

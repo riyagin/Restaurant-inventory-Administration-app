@@ -164,8 +164,14 @@ func TestBackfillMonth(t *testing.T) {
 	}, pgtype.UUID{}); err != nil {
 		t.Fatal(err)
 	}
+	// The month's score covers its points period (the payroll cut-off window).
+	pFrom, pTo, err := service.PointPeriodRangeFor(ctx, q, month)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var pts int
-	tx.QueryRow(ctx, `SELECT COALESCE(SUM(points), 0) FROM performance_violations WHERE employee_id = $1`, empID).Scan(&pts)
+	tx.QueryRow(ctx, `SELECT COALESCE(SUM(points), 0) FROM performance_violations
+		WHERE employee_id = $1 AND date >= $2 AND date < $3`, empID, pFrom, pTo).Scan(&pts)
 	s, _ = q.GetPerformanceScore(ctx, &db.GetPerformanceScoreParams{EmployeeID: emp, PeriodMonth: pgtype.Date{Time: month, Valid: true}})
 	if int(s.Score) != service.ComputeScore(pts) {
 		t.Errorf("score without override: %d, want %d", s.Score, service.ComputeScore(pts))

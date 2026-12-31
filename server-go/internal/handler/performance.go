@@ -286,9 +286,15 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	monthStr := month.Format("2006-01-02")
+	// The score labelled month covers the points period (payroll cut-off window).
+	pFrom, pTo, err := service.PointPeriodRangeFor(ctx, h.queries, month)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal membaca periode poin")
+		return
+	}
 
 	var args []any
-	args = append(args, monthStr)
+	args = append(args, monthStr, pFrom.Format("2006-01-02"), pTo.Format("2006-01-02"))
 	conds := []string{"e.status = 'active'"}
 
 	if v := strings.TrimSpace(q.Get("branch_id")); v != "" {
@@ -314,7 +320,7 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		LEFT JOIN (
 		    SELECT employee_id, COUNT(*) AS cnt
 		    FROM performance_violations
-		    WHERE date >= $1::date AND date < ($1::date + INTERVAL '1 month')
+		    WHERE date >= $2::date AND date < $3::date
 		    GROUP BY employee_id
 		) vc ON vc.employee_id = e.id
 		%s
@@ -372,6 +378,8 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 
 	respondJSON(w, http.StatusOK, map[string]any{
 		"month": month.Format("2006-01"), "data": items,
+		"period_start": pFrom.Format("2006-01-02"),
+		"period_end":   pTo.AddDate(0, 0, -1).Format("2006-01-02"),
 		"daily_allowance_total": monthTotal,
 	})
 }
@@ -405,16 +413,22 @@ func (h *PerformanceHandler) EmployeePerformance(w http.ResponseWriter, r *http.
 		return
 	}
 
-	viols, err := h.queries.ListViolationsForEmployeeMonth(ctx, &db.ListViolationsForEmployeeMonthParams{
+	pFrom, pTo, err := service.PointPeriodRangeFor(ctx, h.queries, month)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal membaca periode poin")
+		return
+	}
+	viols, err := h.queries.ListViolationsForEmployeePeriod(ctx, &db.ListViolationsForEmployeePeriodParams{
 		EmployeeID: empID,
-		Date:       pgMonth,
+		FromDate:   pgtype.Date{Time: pFrom, Valid: true},
+		ToDate:     pgtype.Date{Time: pTo, Valid: true},
 	})
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal mengambil rincian pelanggaran")
 		return
 	}
 	if viols == nil {
-		viols = []*db.ListViolationsForEmployeeMonthRow{}
+		viols = []*db.ListViolationsForEmployeePeriodRow{}
 	}
 
 	// Uang makan earned this month, shown beside the score during review.
@@ -426,6 +440,8 @@ func (h *PerformanceHandler) EmployeePerformance(w http.ResponseWriter, r *http.
 
 	respondJSON(w, http.StatusOK, map[string]any{
 		"month":           month.Format("2006-01"),
+		"period_start":    pFrom.Format("2006-01-02"),
+		"period_end":      pTo.AddDate(0, 0, -1).Format("2006-01-02"),
 		"score":           score,
 		"violations":      viols,
 		"daily_allowance": allowance,

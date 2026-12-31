@@ -232,7 +232,13 @@ func LoadBackfillMonth(ctx context.Context, conn db.DBTX, q *db.Queries, month t
 		out.Days = append(out.Days, BackfillDayInfo{Date: d.Format("2006-01-02"), Holiday: holidays[d.Format("2006-01-02")]})
 	}
 
-	args := []any{pgFrom}
+	// The score labelled month (and its override) covers the points period —
+	// the payroll cut-off window — so its points are summed over that window.
+	pFrom, pTo, err := PointPeriodRangeFor(ctx, q, from)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{pgFrom, pgtype.Date{Time: pFrom, Valid: true}, pgtype.Date{Time: pTo, Valid: true}}
 	conds := []string{"e.status = 'active'"}
 	if len(f.EmployeeIDs) > 0 {
 		args = append(args, f.EmployeeIDs)
@@ -251,7 +257,7 @@ func LoadBackfillMonth(ctx context.Context, conn db.DBTX, q *db.Queries, month t
 		SELECT e.id, e.employee_code, e.full_name, e.branch_id, COALESCE(b.name, ''), e.join_date,
 		       COALESCE(s.score, 100),
 		       COALESCE((SELECT SUM(v.points) FROM performance_violations v
-		                 WHERE v.employee_id = e.id AND v.date >= $1 AND v.date < ($1::date + INTERVAL '1 month')), 0)::int,
+		                 WHERE v.employee_id = e.id AND v.date >= $2 AND v.date < $3), 0)::int,
 		       o.score, o.note, COALESCE(u.username, ''), o.set_at
 		FROM employees e
 		LEFT JOIN branches b ON b.id = e.branch_id

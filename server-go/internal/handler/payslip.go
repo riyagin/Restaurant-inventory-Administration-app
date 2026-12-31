@@ -284,8 +284,14 @@ func (h *PayslipHandler) payslipPerformance(ctx context.Context, lineID pgtype.U
 	if err != nil {
 		return nil
 	}
-	monthStart := service.FirstOfMonth(line.PeriodMonth.Time)
-	monthEnd := monthStart.AddDate(0, 1, -1)
+	// Points follow the payroll cut-off, so the score's window is normally the
+	// pay window. They differ only on the period that switched from calendar
+	// months to the cut-off (it starts the day after the previous period ended).
+	pFrom, pTo, err := service.PointPeriodRangeFor(ctx, h.queries, line.PeriodMonth.Time)
+	if err != nil {
+		return nil
+	}
+	monthStart, monthEnd := pFrom, pTo.AddDate(0, 0, -1)
 	from, to := period.StartDate.Time, period.EndDate.Time
 	if !from.Equal(monthStart) || !to.Equal(monthEnd) {
 		perf.WindowNote = fmt.Sprintf("Poin dihitung %s – %s; potongan gaji periode %s – %s",

@@ -31,9 +31,24 @@ import (
 // records. PreviewReevaluation runs it inside a transaction that is rolled back,
 // and reports what would change, so HR can review before applying.
 
-// EvaluationRange is the range the adjustment screen works on for a month: the
-// whole month, but never past yesterday (WIB) — a day still in progress is not
-// judged.
+// EvaluationPeriodRange is the range the adjustment screen works on for the
+// points period labelled month (the payroll cut-off window, see PointPeriod),
+// never past yesterday (WIB) — a day still in progress is not judged.
+func EvaluationPeriodRange(ctx context.Context, q *db.Queries, month time.Time) (from, to time.Time, ok bool, err error) {
+	start, end, err := PointPeriodRangeFor(ctx, q, month)
+	if err != nil {
+		return time.Time{}, time.Time{}, false, err
+	}
+	from, to = start, end.AddDate(0, 0, -1)
+	if y := TodayWIB().AddDate(0, 0, -1); to.After(y) {
+		to = y
+	}
+	return from, to, !to.Before(from), nil
+}
+
+// EvaluationRange is the calendar month (never past yesterday, WIB). Data
+// Historis paints calendar-month grids and re-evaluates exactly those days;
+// re-scoring then files each day under its own points period.
 func EvaluationRange(month time.Time) (from, to time.Time, ok bool) {
 	from = time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
 	to = from.AddDate(0, 1, -1)
@@ -241,7 +256,11 @@ func PreviewReevaluation(ctx context.Context, pool *pgxpool.Pool, from, to time.
 	}
 	defer tx.Rollback(ctx) // always: this is a dry run
 	qtx := db.New(pool).WithTx(tx)
-	monthStart := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC)
+	cutoff, err := LeaveCutoffDay(ctx, qtx)
+	if err != nil {
+		return nil, err
+	}
+	monthStart, _, _ := PointPeriod(from, cutoff) // the score label the range belongs to
 
 	before, err := listAutoViolations(ctx, tx, from, to)
 	if err != nil {

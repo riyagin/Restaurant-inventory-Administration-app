@@ -25,9 +25,13 @@ func (h *PerformanceHandler) AdjustmentPreview(w http.ResponseWriter, r *http.Re
 		respondError(w, http.StatusBadRequest, "format bulan tidak valid (YYYY-MM)")
 		return
 	}
-	from, to, ok := service.EvaluationRange(month)
+	from, to, ok, err := service.EvaluationPeriodRange(r.Context(), h.queries, month)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal membaca periode poin")
+		return
+	}
 	if !ok {
-		respondError(w, http.StatusBadRequest, "bulan ini belum memiliki hari yang selesai untuk dievaluasi")
+		respondError(w, http.StatusBadRequest, "periode ini belum memiliki hari yang selesai untuk dievaluasi")
 		return
 	}
 	p, err := service.PreviewReevaluation(r.Context(), h.pool, from, to)
@@ -47,9 +51,13 @@ func (h *PerformanceHandler) AdjustmentApply(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusBadRequest, "format bulan tidak valid (YYYY-MM)")
 		return
 	}
-	from, to, ok := service.EvaluationRange(month)
+	from, to, ok, err := service.EvaluationPeriodRange(r.Context(), h.queries, month)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal membaca periode poin")
+		return
+	}
 	if !ok {
-		respondError(w, http.StatusBadRequest, "bulan ini belum memiliki hari yang selesai untuk dievaluasi")
+		respondError(w, http.StatusBadRequest, "periode ini belum memiliki hari yang selesai untuk dievaluasi")
 		return
 	}
 

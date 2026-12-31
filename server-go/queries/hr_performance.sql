@@ -70,23 +70,25 @@ WHERE source = 'auto'
   AND date >= sqlc.arg(from_date)
   AND date <= sqlc.arg(to_date);
 
--- name: CountPolicyOccurrencesInMonth :one
+-- name: CountPolicyOccurrencesInPeriod :one
+-- Violations of one policy in the employee's points period [from_date, to_date)
+-- (the payroll period: cut-off+1 of M-1 → cut-off of M, service.PointPeriodRange).
 SELECT COUNT(*)
 FROM performance_violations
-WHERE policy_id = $1
-  AND employee_id = $2
-  AND date >= $3
-  AND date < ($3::date + INTERVAL '1 month');
+WHERE policy_id = sqlc.arg(policy_id)
+  AND employee_id = sqlc.arg(employee_id)
+  AND date >= sqlc.arg(from_date)
+  AND date < sqlc.arg(to_date);
 
--- name: CountAbsentDaysBeforeInMonth :one
--- Number of 'absent' attendance days the employee already has in the month,
--- strictly before `before_date`. Used to apply the monthly absence grace: the
--- first N absent days each month carry no performance violation.
+-- name: CountAbsentDaysBeforeInPeriod :one
+-- Number of 'absent' attendance days the employee already has in the points
+-- period, strictly before `before_date`. Used to apply the absence grace: the
+-- first N absent days of each period carry no performance violation.
 SELECT COUNT(*)
 FROM attendance_records
 WHERE employee_id = sqlc.arg(employee_id)
   AND status = 'absent'
-  AND date >= sqlc.arg(month_start)
+  AND date >= sqlc.arg(period_start)
   AND date < sqlc.arg(before_date);
 
 -- name: CountConsecutiveAbsentDays :one
@@ -103,22 +105,22 @@ FROM (
 ) t
 WHERE non_absent_seen = 0;
 
--- name: SumViolationPointsInMonth :one
+-- name: SumViolationPointsInPeriod :one
 SELECT COALESCE(SUM(points), 0)::int AS total
 FROM performance_violations
-WHERE employee_id = $1
-  AND date >= $2
-  AND date < ($2::date + INTERVAL '1 month');
+WHERE employee_id = sqlc.arg(employee_id)
+  AND date >= sqlc.arg(from_date)
+  AND date < sqlc.arg(to_date);
 
--- name: ListViolationsForEmployeeMonth :many
+-- name: ListViolationsForEmployeePeriod :many
 SELECT v.id, v.employee_id, v.policy_id, v.attendance_record_id, v.date, v.points,
        v.source, v.note, v.created_by, v.created_at,
        p.name AS policy_name, p.rule_type AS rule_type
 FROM performance_violations v
 LEFT JOIN performance_policies p ON p.id = v.policy_id
-WHERE v.employee_id = $1
-  AND v.date >= $2
-  AND v.date < ($2::date + INTERVAL '1 month')
+WHERE v.employee_id = sqlc.arg(employee_id)
+  AND v.date >= sqlc.arg(from_date)
+  AND v.date < sqlc.arg(to_date)
 ORDER BY v.date, v.created_at;
 
 -- ── Finalized attendance records for a date (engine input) ──────────────────

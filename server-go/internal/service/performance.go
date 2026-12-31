@@ -96,6 +96,52 @@ func firstOfMonth(d time.Time) time.Time {
 	return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
+// ── Points period ────────────────────────────────────────────────────────────
+//
+// The performance score follows the payroll cut-off C (Kebijakan HRD: 26 → 25):
+// the score labelled M covers C+1 of M-1 to C of M — the same window as the
+// payroll period's pay cuts and the leave allowance, so every figure on a
+// payroll line is judged over one window and the score is final when payroll
+// runs. Cut-off 0 = calendar month. performance_scores.period_month and
+// performance_score_overrides.period_month hold the label (first of M).
+
+// PointPeriod returns the label and the dates [from, to) of the points period
+// that d falls in.
+func PointPeriod(d time.Time, cutoff int) (label, from, to time.Time) {
+	label = LeavePeriodOf(dateOnlyUTC(d), cutoff)
+	from, to = LeavePeriodRange(label, cutoff)
+	return label, from, to
+}
+
+// PointPeriodRange returns the dates [from, to) of the points period labelled month.
+func PointPeriodRange(month time.Time, cutoff int) (time.Time, time.Time) {
+	return LeavePeriodRange(month, cutoff)
+}
+
+// PointPeriodRangeFor is PointPeriodRange with the configured cut-off.
+func PointPeriodRangeFor(ctx context.Context, q *db.Queries, month time.Time) (time.Time, time.Time, error) {
+	cutoff, err := LeaveCutoffDay(ctx, q)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	from, to := PointPeriodRange(month, cutoff)
+	return from, to, nil
+}
+
+// evalSettings are the settings one evaluation pass needs, read once.
+type evalSettings struct {
+	graceDays int // absence grace per points period (hr_settings)
+	cutoff    int // payroll cut-off day the points period follows
+}
+
+func loadEvalSettings(ctx context.Context, qtx *db.Queries) (evalSettings, error) {
+	cutoff, err := LeaveCutoffDay(ctx, qtx)
+	if err != nil {
+		return evalSettings{}, err
+	}
+	return evalSettings{graceDays: AbsenceGraceDays(ctx, qtx), cutoff: cutoff}, nil
+}
+
 // thresholdPoliciesFromRows converts active threshold policy rows into the pure
 // ThresholdPolicy slice used by the selection helpers.
 func thresholdPoliciesFromRows(rows []*db.PerformancePolicy) []ThresholdPolicy {
@@ -121,16 +167,17 @@ func maxOccPtr(v pgtype.Int4) *int {
 }
 
 // applyAutoViolation inserts one auto violation for a record/policy if the
-// monthly cap allows it. Insert is idempotent via the UNIQUE(policy_id,
+// per-period cap (max_occurrences_per_month, counted over the points period)
+// allows it. Insert is idempotent via the UNIQUE(policy_id,
 // attendance_record_id) constraint (ON CONFLICT DO NOTHING).
-func applyAutoViolation(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord, policyID pgtype.UUID, points int, maxOcc pgtype.Int4) error {
-	monthStart := pgtype.Date{Time: firstOfMonth(rec.Date.Time), Valid: true}
-
+func applyAutoViolation(ctx context.Context, qtx *db.Queries, es evalSettings, rec *db.AttendanceRecord, policyID pgtype.UUID, points int, maxOcc pgtype.Int4) error {
 	if cap := maxOccPtr(maxOcc); cap != nil {
-		count, err := qtx.CountPolicyOccurrencesInMonth(ctx, &db.CountPolicyOccurrencesInMonthParams{
+		_, from, to := PointPeriod(rec.Date.Time, es.cutoff)
+		count, err := qtx.CountPolicyOccurrencesInPeriod(ctx, &db.CountPolicyOccurrencesInPeriodParams{
 			PolicyID:   policyID,
 			EmployeeID: rec.EmployeeID,
-			Date:       monthStart,
+			FromDate:   pgtype.Date{Time: from, Valid: true},
+			ToDate:     pgtype.Date{Time: to, Valid: true},
 		})
 		if err != nil {
 			return err
@@ -173,10 +220,10 @@ func AbsenceGraceDays(ctx context.Context, q *db.Queries) int {
 // policies and inserts the resulting auto violations. It does NOT recompute the
 // score; callers batch that per employee+month.
 //
-// graceDays is the monthly absence grace: an 'absent' record only produces an
-// absent_no_leave violation once the employee already has `graceDays` earlier
-// absent days that month.
-func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord, graceDays int) error {
+// es.graceDays is the absence grace: an 'absent' record only produces an
+// absent_no_leave violation once the employee already has that many earlier
+// absent days in the same points period.
+func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord, es evalSettings) error {
 	// half_day — a manual correction reclassifies a partial day. Its own policy
 	// applies INSTEAD of the late / early_leave rules (those are skipped below), so
 	// the day is not penalized twice. The policy is chosen by the half-day type:
@@ -194,7 +241,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if len(rows) > 0 {
 			p := rows[0]
-			if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 				return err
 			}
 		}
@@ -208,7 +255,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if pol, ok := SelectLatePolicy(int(rec.LateMinutes), thresholdPoliciesFromRows(rows)); ok {
 			max := maxOccForPolicy(rows, pol.ID)
-			if err := applyAutoViolation(ctx, qtx, rec, pol.ID, pol.Points, max); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, pol.ID, pol.Points, max); err != nil {
 				return err
 			}
 		}
@@ -222,7 +269,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if pol, ok := SelectEarlyLeavePolicy(int(rec.EarlyLeaveMinutes), thresholdPoliciesFromRows(rows)); ok {
 			max := maxOccForPolicy(rows, pol.ID)
-			if err := applyAutoViolation(ctx, qtx, rec, pol.ID, pol.Points, max); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, pol.ID, pol.Points, max); err != nil {
 				return err
 			}
 		}
@@ -236,7 +283,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if len(rows) > 0 {
 			p := rows[0]
-			if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 				return err
 			}
 		}
@@ -251,7 +298,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if len(rows) > 0 {
 			p := rows[0]
-			if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 				return err
 			}
 		}
@@ -266,7 +313,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 		}
 		if len(rows) > 0 {
 			p := rows[0]
-			if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+			if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 				return err
 			}
 		}
@@ -294,7 +341,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 				}
 				if len(rows) > 0 {
 					p := rows[0]
-					if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+					if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 						return err
 					}
 				}
@@ -303,26 +350,27 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 	}
 
 	// absent_no_leave — status 'absent' (a 'leave' status carries no violation).
-	// Monthly grace: the first `graceDays` absent days each month are free; this
-	// record only produces a violation once at least `graceDays` earlier absent
-	// days already exist in the same month.
+	// Grace: the first `graceDays` absent days of each points period are free;
+	// this record only produces a violation once at least `graceDays` earlier
+	// absent days already exist in the same period.
 	if rec.Status == "absent" {
 		rows, err := qtx.ListActivePerformancePoliciesByRule(ctx, "absent_no_leave")
 		if err != nil {
 			return err
 		}
 		if len(rows) > 0 {
-			priorAbsent, err := qtx.CountAbsentDaysBeforeInMonth(ctx, &db.CountAbsentDaysBeforeInMonthParams{
-				EmployeeID: rec.EmployeeID,
-				MonthStart: pgtype.Date{Time: firstOfMonth(rec.Date.Time), Valid: true},
-				BeforeDate: rec.Date,
+			_, periodStart, _ := PointPeriod(rec.Date.Time, es.cutoff)
+			priorAbsent, err := qtx.CountAbsentDaysBeforeInPeriod(ctx, &db.CountAbsentDaysBeforeInPeriodParams{
+				EmployeeID:  rec.EmployeeID,
+				PeriodStart: pgtype.Date{Time: periodStart, Valid: true},
+				BeforeDate:  rec.Date,
 			})
 			if err != nil {
 				return err
 			}
-			if int(priorAbsent) >= graceDays {
+			if int(priorAbsent) >= es.graceDays {
 				p := rows[0]
-				if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+				if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 					return err
 				}
 			}
@@ -351,7 +399,7 @@ func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceReco
 					days = int(p.ThresholdMinutes.Int32)
 				}
 				if int(streak) == days {
-					if err := applyAutoViolation(ctx, qtx, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
+					if err := applyAutoViolation(ctx, qtx, es, rec, p.ID, int(p.Points), p.MaxOccurrencesPerMonth); err != nil {
 						return err
 					}
 				}
@@ -374,7 +422,7 @@ func maxOccForPolicy(rows []*db.PerformancePolicy, id pgtype.UUID) pgtype.Int4 {
 }
 
 // EvaluateDay evaluates every finalized attendance record on `date`, inserting
-// auto violations and recomputing each affected employee's monthly score.
+// auto violations and recomputing each affected employee's points-period score.
 func EvaluateDay(ctx context.Context, qtx *db.Queries, date time.Time) error {
 	dateOnly := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
 	pgDate := pgtype.Date{Time: dateOnly, Valid: true}
@@ -384,19 +432,21 @@ func EvaluateDay(ctx context.Context, qtx *db.Queries, date time.Time) error {
 		return err
 	}
 
-	graceDays := AbsenceGraceDays(ctx, qtx)
+	es, err := loadEvalSettings(ctx, qtx)
+	if err != nil {
+		return err
+	}
 
 	affected := map[[16]byte]pgtype.UUID{}
 	for _, rec := range recs {
-		if err := evaluateRecord(ctx, qtx, rec, graceDays); err != nil {
+		if err := evaluateRecord(ctx, qtx, rec, es); err != nil {
 			return err
 		}
 		affected[rec.EmployeeID.Bytes] = rec.EmployeeID
 	}
 
-	monthStart := firstOfMonth(dateOnly)
 	for _, empID := range affected {
-		if err := RecomputeScore(ctx, qtx, empID, monthStart); err != nil {
+		if err := RecomputeScore(ctx, qtx, empID, dateOnly); err != nil {
 			return err
 		}
 	}
@@ -417,14 +467,22 @@ func EvaluateRange(ctx context.Context, qtx *db.Queries, from, to time.Time) err
 	return nil
 }
 
-// RecomputeScore sums the violation points for the employee in the month
-// containing periodMonth and upserts performance_scores = max(0, 100 - sum).
-func RecomputeScore(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUID, periodMonth time.Time) error {
-	monthStart := pgtype.Date{Time: firstOfMonth(periodMonth), Valid: true}
+// RecomputeScore sums the employee's violation points in the points period
+// that `day` falls in and upserts performance_scores = max(0, 100 - sum) under
+// that period's label. `day` may be any date of the period — a period label
+// (first of M) is itself inside period M, so passing a label works too.
+func RecomputeScore(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUID, day time.Time) error {
+	cutoff, err := LeaveCutoffDay(ctx, qtx)
+	if err != nil {
+		return err
+	}
+	label, from, to := PointPeriod(day, cutoff)
+	monthStart := pgtype.Date{Time: label, Valid: true}
 
-	total, err := qtx.SumViolationPointsInMonth(ctx, &db.SumViolationPointsInMonthParams{
+	total, err := qtx.SumViolationPointsInPeriod(ctx, &db.SumViolationPointsInPeriodParams{
 		EmployeeID: employeeID,
-		Date:       monthStart,
+		FromDate:   pgtype.Date{Time: from, Valid: true},
+		ToDate:     pgtype.Date{Time: to, Valid: true},
 	})
 	if err != nil {
 		return err
@@ -453,13 +511,17 @@ func RecomputeScore(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUID
 
 // DeleteAutoViolationsForRecord deletes the auto violations of a single
 // attendance record and re-evaluates that record, then recomputes the employee's
-// monthly score. Called after a manual attendance correction (prompt 04 PUT).
+// points-period score. Called after a manual attendance correction (prompt 04 PUT).
 func DeleteAutoViolationsForRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord) error {
 	if err := qtx.DeleteAutoViolationsByRecord(ctx, rec.ID); err != nil {
 		return err
 	}
-	if err := evaluateRecord(ctx, qtx, rec, AbsenceGraceDays(ctx, qtx)); err != nil {
+	es, err := loadEvalSettings(ctx, qtx)
+	if err != nil {
 		return err
 	}
-	return RecomputeScore(ctx, qtx, rec.EmployeeID, firstOfMonth(rec.Date.Time))
+	if err := evaluateRecord(ctx, qtx, rec, es); err != nil {
+		return err
+	}
+	return RecomputeScore(ctx, qtx, rec.EmployeeID, rec.Date.Time)
 }

@@ -55,7 +55,7 @@ performance_scores (                       -- materialized monthly score
    - `absent_no_leave`: record status `absent`.
    - Insert violations idempotently (the UNIQUE constraint makes re-runs safe). Respect `max_occurrences_per_month`.
 2. Run from the same nightly reconciliation tick as prompt 04 (after absent rows are inserted), and expose `POST /api/hr/performance/evaluate?from=&to=` for backfills.
-3. **Score** = `max(0, 100 − Σ points in month)`. Recompute and upsert `performance_scores` after every violation insert/delete. Score resets to 100 implicitly each new month.
+3. **Score** = `max(0, 100 − Σ points in the points period)`. The points period is the payroll period (cut-off C: C+1 of M-1 → C of M, labelled M; C = 0 → calendar month — see `service.PointPeriod`). Recompute and upsert `performance_scores` after every violation insert/delete. Score resets to 100 implicitly each new period.
 4. If an attendance record is manually corrected (prompt 04 PUT), delete its auto violations and re-evaluate that record.
 
 ## Endpoints (admin/manager)
