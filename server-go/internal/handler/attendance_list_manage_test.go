@@ -127,7 +127,7 @@ func TestAttendanceListManageFilters(t *testing.T) {
 	if len(out.Data) != 1 {
 		t.Fatalf("with group=late got %d rows", len(out.Data))
 	}
-	want := map[string]int64{"all": 4, "present": 1, "late": 1, "absent": 1, "leave": 1, "holiday": 0, "review": 2, "corrected": 0}
+	want := map[string]int64{"all": 4, "present": 1, "late": 1, "absent": 1, "leave": 1, "closed": 0, "review": 2, "corrected": 0}
 	for k, v := range want {
 		if out.Counts[k] != v {
 			t.Errorf("counts[%s] = %d, want %d (counts ignore the group)", k, out.Counts[k], v)

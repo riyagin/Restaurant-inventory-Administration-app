@@ -10,7 +10,7 @@ import { ChangeStatusForm, PendingNote } from '../AttendanceStatusDialog';
 import ToLeaveDialog from '../ToLeaveDialog';
 import { perfScoreColor } from './shared';
 
-const STATUS_PRINT_LABELS = { present: 'Hadir', absent: 'Absen', leave: 'Libur', holiday: 'Libur Nasional' };
+const STATUS_PRINT_LABELS = { present: 'Hadir', absent: 'Absen', leave: 'Libur', holiday: 'Libur Nasional', closed: 'Cabang Tutup' };
 
 function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => (
@@ -33,8 +33,8 @@ function buildAttendancePrintHtml({ employee, month, rows, perf }) {
   const monthLabel = new Date(y, m - 1, 1).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
   const printedAt = fmtDateTime(new Date(), { dateStyle: 'long', timeStyle: 'short' });
 
-  const counts = { present: 0, absent: 0, leave: 0, holiday: 0 };
-  rows.forEach(r => { if (counts[r.status] !== undefined) counts[r.status]++; });
+  const counts = { present: 0, absent: 0, leave: 0, closed: 0 };
+  rows.forEach(r => { const k = r.status === 'holiday' ? 'closed' : r.status; if (counts[k] !== undefined) counts[k]++; });
   const swapCount = rows.filter(isLeaveSwap).length;
   const lateCount = rows.filter(r => r.is_late).length;
   const score = perf?.score ?? 100;
@@ -94,7 +94,7 @@ function buildAttendancePrintHtml({ employee, month, rows, perf }) {
     <span class="chip">Hadir <b>${counts.present}</b></span>
     <span class="chip">Absen <b>${counts.absent}</b></span>
     <span class="chip">Libur <b>${counts.leave}</b>${swapCount ? ` (Tukar Libur ${swapCount})` : ''}</span>
-    <span class="chip">Libur Nasional <b>${counts.holiday}</b></span>
+    <span class="chip">Cabang Tutup <b>${counts.closed}</b></span>
     <span class="chip">Terlambat <b>${lateCount}</b></span>
     <span class="chip">Skor Evaluasi <b>${score}/100</b> (${violCount} pelanggaran)</span>
   </div>

@@ -24,7 +24,7 @@ const GROUPS = [
   { key: 'late',      label: 'Terlambat',       countKey: 'late',      color: '#8a4b0f' },
   { key: 'absent',    label: 'Alpa',            countKey: 'absent',    color: '#b71c1c' },
   { key: 'leave',     label: 'Libur',           countKey: 'leave',     color: '#0d47a1' },
-  { key: 'holiday',   label: 'Libur Nasional',  countKey: 'holiday',   color: '#6a1b9a' },
+  { key: 'closed',    label: 'Tutup',           countKey: 'closed',    color: '#8e2a1f' },
   { key: 'corrected', label: 'Sudah dikoreksi', countKey: 'corrected', color: 'var(--ink-2)' },
 ];
 
@@ -47,6 +47,7 @@ function statusOf(r) {
     ? { label: 'Tukar Libur', bg: '#e0f2f1', fg: '#00695c', line: '#26a69a', dashed: true }
     : { label: 'Libur', bg: '#e3f2fd', fg: '#0d47a1', line: '#90caf9' };
   if (r.status === 'holiday') return { label: 'Libur Nasional', bg: '#f3e5f5', fg: '#6a1b9a', line: '#ce93d8' };
+  if (r.status === 'closed') return { label: 'Cabang Tutup', bg: '#fdf1f0', fg: '#8e2a1f', line: '#f0c4bf' };
   if (r.served_shift_id) return { label: `Ganti Shift · ${r.served_shift_name || ''}`, bg: '#e7f4ea', fg: '#1b5e20', line: '#a5d6a7' };
   if (r.is_half_day) return { label: `Setengah Hari · ${r.half_day_type === 'late' ? 'Datang Siang' : 'Pulang Awal'}`, bg: '#fff4e5', fg: '#8a4b0f', line: '#f5c58a' };
   if (r.is_no_punch) return { label: 'Hadir Tanpa Absen', bg: '#ede7f6', fg: '#4527a0', line: '#c5b6e8' };

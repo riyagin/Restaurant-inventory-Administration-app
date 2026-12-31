@@ -57,8 +57,10 @@ func pgTimeToMinutes(t pgtype.Time) int {
 
 // ReconcileAbsent inserts 'absent' records for every active employee scheduled to
 // work on `date` who has no existing record and whose branch counts that ISO
-// weekday as a work day (and the date is not a public holiday). It is shared by
-// the nightly goroutine and the manual POST /reconcile endpoint.
+// weekday as a work day. A public holiday is a normal work day; a day the
+// employee's branch is closed (branch_closures) gets a 'closed' record instead.
+// It is shared by the nightly goroutine, the manual POST /reconcile endpoint
+// and ReevaluateRange.
 //
 // The per-employee decision is delegated to the pure shouldMarkAbsent predicate
 // so it stays unit-testable; this function only does the DB walking.
@@ -67,7 +69,12 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 	pgDate := pgtype.Date{Time: dateOnly, Valid: true}
 	res := &ReconcileResult{Date: dateOnly.Format("2006-01-02")}
 
-	holiday, err := q.IsPublicHoliday(ctx, pgDate)
+	// Records first follow the day's closures (a closure added or removed after
+	// the day was reconciled), then the missing days are written.
+	if err := syncClosuresOnDate(ctx, q, dateOnly); err != nil {
+		return nil, err
+	}
+	closures, err := LoadClosuresOnDate(ctx, q, dateOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +116,15 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 			res.Skipped++
 			continue
 		}
+		// Branch closed: the day is 'closed', never Alpa. A day that already has
+		// a record (a punch, leave) keeps it.
+		if closures.Closed(e.BranchID) {
+			if err := q.InsertClosedRecord(ctx, &db.InsertClosedRecordParams{EmployeeID: e.ID, Date: pgDate}); err != nil {
+				return nil, err
+			}
+			res.Skipped++
+			continue
+		}
 		// Batch branch whose fingerprint file for this day has not been imported:
 		// no punch is not evidence of absence yet.
 		if batch.Pending(e.ID, dateOnly) {
@@ -137,7 +153,7 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 			existingStatus = rec.Status
 		}
 
-		if !shouldMarkAbsent(weekday, sched.WorkDays, holiday, hasRecord, existingStatus) {
+		if !shouldMarkAbsent(weekday, sched.WorkDays, hasRecord, existingStatus) {
 			res.Skipped++
 			continue
 		}

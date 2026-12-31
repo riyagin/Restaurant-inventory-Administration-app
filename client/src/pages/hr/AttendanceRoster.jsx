@@ -17,10 +17,10 @@ const ARRIVAL = {
   upcoming:    { label: 'Shift belum mulai', color: '#475569', bg: '#f1f5f9', order: 1 },
   arrived:     { label: 'Sudah datang', color: '#166534', bg: '#dcfce7', order: 2 },
   leave:       { label: 'Libur', color: '#1565c0', bg: '#e3f2fd', order: 3 },
-  holiday:     { label: 'Libur Nasional', color: '#6a1b9a', bg: '#f3e5f5', order: 4 },
+  closed:      { label: 'Cabang tutup', color: '#8e2a1f', bg: '#fdf1f0', order: 4 },
   no_shift:    { label: 'Tanpa shift', color: '#6b7280', bg: '#f3f4f6', order: 5 },
 };
-const SUMMARY_ORDER = ['not_arrived', 'upcoming', 'arrived', 'leave', 'holiday', 'no_shift'];
+const SUMMARY_ORDER = ['not_arrived', 'upcoming', 'arrived', 'leave', 'closed', 'no_shift'];
 const REFRESH_MS = 60_000;
 
 const fmtOverdue = (m) => (m >= 60 ? `${Math.floor(m / 60)} j ${m % 60} mnt` : `${m} mnt`);
@@ -57,7 +57,7 @@ function buildGroups(rows, by, multiBranch) {
       || a.full_name.localeCompare(b.full_name, 'id'));
     g.count = {};
     for (const r of g.rows) g.count[r.arrival] = (g.count[r.arrival] || 0) + 1;
-    // "Expected" = rostered and not on leave / holiday.
+    // "Expected" = rostered and not on leave / branch closed.
     g.expected = (g.count.not_arrived || 0) + (g.count.upcoming || 0) + (g.count.arrived || 0);
   }
   return list;
@@ -91,7 +91,7 @@ function RosterRow({ r, by, onHistory }) {
     <div style={{
       display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.5rem 0.75rem',
       borderTop: '1px solid #f0f1f4', background: attention ? '#fff7f7' : undefined,
-      opacity: r.arrival === 'leave' || r.arrival === 'holiday' || r.arrival === 'no_shift' ? 0.7 : 1,
+      opacity: r.arrival === 'leave' || r.arrival === 'closed' || r.arrival === 'no_shift' ? 0.7 : 1,
     }}>
       <Link to={`/hr/employees/${r.employee_id}`} style={{ flexShrink: 0 }}>
         <PersonAvatar name={r.full_name} facePhotoPath={r.face_photo_path} size={30} />

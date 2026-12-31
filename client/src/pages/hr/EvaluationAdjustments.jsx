@@ -25,7 +25,7 @@ const REASONS = {
   recalculated:    { label: 'Dihitung ulang',         hint: 'Dihitung ulang dari data absensi terbaru.',                                                   color: '#455a64', bg: '#eceff1' },
 };
 
-const STATUS_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional' };
+const STATUS_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional', closed: 'Cabang Tutup' };
 
 const fmtDay = (iso) =>
   new Date(iso + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' });

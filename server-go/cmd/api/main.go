@@ -127,8 +127,8 @@ func main() {
 
 	// Nightly attendance reconciliation goroutine. Mirrors the token-cleanup
 	// pattern (time.Ticker). Every 24h it inserts 'absent' rows for the previous
-	// day for scheduled work days with no record (skipping holidays/non-work
-	// days). The same service.ReconcileAbsent function backs the manual
+	// day for scheduled work days with no record ('closed' where the branch was
+	// closed; a public holiday is a work day). The same service.ReconcileAbsent function backs the manual
 	// POST /api/hr/attendance/reconcile endpoint.
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
@@ -728,6 +728,10 @@ func main() {
 			r.Get("/api/hr/attendance/holidays", attendanceHandler.ListPublicHolidays)
 			r.Post("/api/hr/attendance/holidays", attendanceHandler.CreatePublicHoliday)
 			r.Delete("/api/hr/attendance/holidays/{id}", attendanceHandler.DeletePublicHoliday)
+			// Hari tutup cabang: the only thing that excuses a day (holidays are work days)
+			r.Get("/api/hr/attendance/closures", attendanceHandler.ListClosures)
+			r.Post("/api/hr/attendance/closures", attendanceHandler.CreateClosure)
+			r.Delete("/api/hr/attendance/closures/{id}", attendanceHandler.DeleteClosure)
 			// Attendance devices
 			// Self-service enrollment: Android app posts its JWT + device_name,
 			// server mints and returns a device_key. Replaces paste-from-web.

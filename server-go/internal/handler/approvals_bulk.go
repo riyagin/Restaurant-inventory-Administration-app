@@ -188,11 +188,10 @@ func (h *BulkApprovalHandler) approveItem(ctx context.Context, tx pgx.Tx, it bul
 
 	case "overtime":
 		deciderID := middleware.UserIDFromCtx(ctx)
-		row, err := qtx.ApproveOvertimeRequest(ctx, &db.ApproveOvertimeRequestParams{
-			ID:           pgtype.UUID{Bytes: id, Valid: true},
-			DecidedBy:    pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}},
-			DecisionNote: pgNote,
-		})
+		row, err := approveOvertimeInTx(ctx, qtx,
+			pgtype.UUID{Bytes: id, Valid: true},
+			pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}},
+			pgNote)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errBulkNotPending

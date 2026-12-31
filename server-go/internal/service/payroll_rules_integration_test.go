@@ -25,7 +25,12 @@ func kasbonFixture(t *testing.T, ctx context.Context, tx pgx.Tx, first time.Time
 	if err := tx.QueryRow(ctx, `SELECT id FROM positions LIMIT 1`).Scan(&positionID); err != nil {
 		t.Skipf("no position: %v", err)
 	}
-	if err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE account_type = 'asset' LIMIT 1`).Scan(&accountID); err != nil {
+	// The fund source must not be Piutang Karyawan itself: a correction from and
+	// to that account nets to nothing, so the journal checks would read 0.
+	if err := tx.QueryRow(ctx, `
+		SELECT id FROM accounts
+		WHERE account_type = 'asset' AND account_number IS DISTINCT FROM $1
+		ORDER BY account_number NULLS LAST LIMIT 1`, service.PiutangKaryawanAccountNumber).Scan(&accountID); err != nil {
 		t.Skipf("no account: %v", err)
 	}
 	var empID, kasbonID uuid.UUID

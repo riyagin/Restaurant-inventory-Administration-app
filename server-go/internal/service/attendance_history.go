@@ -19,7 +19,7 @@ const HistoryWindowDays = 30
 // employee sees a gap rather than a list that silently skips it.
 type HistoryDay struct {
 	Date              string  `json:"date"`   // YYYY-MM-DD (WIB work date)
-	Status            *string `json:"status"` // present | absent | leave | holiday; nil = no record
+	Status            *string `json:"status"` // present | absent | leave | closed; nil = no record (a closed day with no record yet reads closed)
 	CheckIn           *string `json:"check_in"`
 	CheckOut          *string `json:"check_out"`
 	CheckInSource     *string `json:"check_in_source"`
@@ -36,6 +36,8 @@ type HistoryDay struct {
 	ExcusedBy         *string `json:"excused_by"` // permit that shaped the day
 	Shift             *string `json:"shift"`      // "Pagi 08:00–16:00"
 	LeaveType         *string `json:"leave_type"`
+	// The branch was closed that day (branch_closures): the reason, nil = open.
+	ClosedReason *string `json:"closed_reason"`
 	// For an Alpha day: "quota" (paid from the leave allowance) or "unpaid".
 	Alpha *string `json:"alpha"`
 	// For HR screens (the kiosk ignores them): the record behind the day, the
@@ -59,6 +61,7 @@ type HistorySummary struct {
 	Alpha           int `json:"alpha"`
 	AlphaUnpaid     int `json:"alpha_unpaid"`
 	Leave           int `json:"leave"`
+	Closed          int `json:"closed"`
 }
 
 // AttendanceHistory is an employee's last HistoryWindowDays days, newest first.
@@ -104,7 +107,7 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 		       COALESCE(ar.is_half_day, false), ar.excused_by,
 		       ar.id::text, COALESCE(ar.is_no_punch, false), ar.served_shift_id IS NOT NULL, sd.id::text,
 		       sd.name, sd.start1, sd.end1, sd.start2, sd.end2,
-		       lv.name,
+		       lv.name, cl.reason,
 		       (SELECT p.time_source FROM attendance_punches p
 		        WHERE p.employee_id = $1 AND p.punched_at = ar.check_in LIMIT 1),
 		       (SELECT p.time_source FROM attendance_punches p
@@ -120,6 +123,13 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 		    AND d::date BETWEEN lr.start_date AND lr.end_date
 		  LIMIT 1
 		) lv ON true
+		LEFT JOIN LATERAL (
+		  SELECT bc.reason FROM branch_closures bc
+		  WHERE bc.date = d::date
+		    AND (bc.branch_id IS NULL OR bc.branch_id = (SELECT e.branch_id FROM employees e WHERE e.id = $1))
+		  ORDER BY bc.branch_id NULLS LAST
+		  LIMIT 1
+		) cl ON true
 		ORDER BY d DESC`,
 		employeeID, pgtype.Date{Time: from, Valid: true}, pgtype.Date{Time: to, Valid: true})
 	if err != nil {
@@ -135,6 +145,7 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 			checkIn, checkOut                 pgtype.Timestamptz
 			lateMin, earlyMin                 int32
 			shiftName, leaveType, inTS, outTS pgtype.Text
+			closedReason                      pgtype.Text
 			recordID, shiftID                 pgtype.Text
 			start1, end1, start2, end2        pgtype.Time
 			day                               HistoryDay
@@ -143,7 +154,7 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 			&day.IsLate, &lateMin, &day.IsEarlyLeave, &earlyMin,
 			&day.IsMissingCheckout, &day.IsMissingCheckin, &day.IsHalfDay, &excused,
 			&recordID, &day.IsNoPunch, &day.ServedShift, &shiftID,
-			&shiftName, &start1, &end1, &start2, &end2, &leaveType, &inTS, &outTS); err != nil {
+			&shiftName, &start1, &end1, &start2, &end2, &leaveType, &closedReason, &inTS, &outTS); err != nil {
 			return nil, fmt.Errorf("attendance history scan: %w", err)
 		}
 		day.Date = d.Format("2006-01-02")
@@ -155,6 +166,13 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 		day.LateMinutes, day.EarlyLeaveMinutes = int(lateMin), int(earlyMin)
 		day.ExcusedBy = textPtr(excused)
 		day.LeaveType = textPtr(leaveType)
+		day.ClosedReason = textPtr(closedReason)
+		if day.Status == nil && closedReason.Valid {
+			// Not reconciled yet (today, or before the nightly run): the closure
+			// already decides the day.
+			closed := "closed"
+			day.Status = &closed
+		}
 		day.RecordID = textPtr(recordID)
 		day.ShiftID = textPtr(shiftID)
 		if shiftName.Valid {
@@ -206,6 +224,8 @@ func GetAttendanceHistoryRange(ctx context.Context, conn db.DBTX, q *db.Queries,
 			s.Present++
 		case "leave":
 			s.Leave++
+		case "closed", "holiday":
+			s.Closed++
 		case "absent":
 			s.Alpha++
 			if o, ok := alphaOutcome[day.Date]; ok {

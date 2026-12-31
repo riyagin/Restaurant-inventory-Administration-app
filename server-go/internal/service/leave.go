@@ -46,8 +46,9 @@ func (e *QuotaExceededError) Is(target error) bool { return target == ErrQuotaEx
 
 // ── Pure helpers (DB-free, testable) ─────────────────────────────────────────
 
-// CountWorkingDays counts days in [start, end] on workDays that are not holidays.
-func CountWorkingDays(start, end time.Time, workDays []int, holidays map[string]bool) int {
+// CountWorkingDays counts days in [start, end] on workDays the branch is not
+// closed (closed: ClosedDaySetInRange). A public holiday is a normal work day.
+func CountWorkingDays(start, end time.Time, workDays []int, closed map[string]bool) int {
 	start = dateOnlyUTC(start)
 	end = dateOnlyUTC(end)
 	if end.Before(start) {
@@ -58,7 +59,7 @@ func CountWorkingDays(start, end time.Time, workDays []int, holidays map[string]
 		if !isWorkDay(isoWeekday(d), workDays) {
 			continue
 		}
-		if holidays != nil && holidays[d.Format("2006-01-02")] {
+		if closed[d.Format("2006-01-02")] {
 			continue
 		}
 		count++
@@ -68,7 +69,7 @@ func CountWorkingDays(start, end time.Time, workDays []int, holidays map[string]
 
 // WorkingDaysInRange returns the actual list of working-day dates in [start, end]
 // (inclusive) — used by the approve flow to decide which attendance rows to upsert.
-func WorkingDaysInRange(start, end time.Time, workDays []int, holidays map[string]bool) []time.Time {
+func WorkingDaysInRange(start, end time.Time, workDays []int, closed map[string]bool) []time.Time {
 	start = dateOnlyUTC(start)
 	end = dateOnlyUTC(end)
 	var out []time.Time
@@ -79,7 +80,7 @@ func WorkingDaysInRange(start, end time.Time, workDays []int, holidays map[strin
 		if !isWorkDay(isoWeekday(d), workDays) {
 			continue
 		}
-		if holidays != nil && holidays[d.Format("2006-01-02")] {
+		if closed[d.Format("2006-01-02")] {
 			continue
 		}
 		out = append(out, d)
@@ -184,34 +185,16 @@ func LeaveScheduleForBranch(ctx context.Context, qtx *db.Queries, branchID pgtyp
 	return ScheduleFromRow(ws).WorkDays
 }
 
-// HolidaySetInRange loads public holidays in [start, end] into a lookup set keyed
-// by "YYYY-MM-DD".
-func HolidaySetInRange(ctx context.Context, qtx *db.Queries, start, end time.Time) (map[string]bool, error) {
-	rows, err := qtx.ListHolidaysInRange(ctx, &db.ListHolidaysInRangeParams{
-		Date:   pgtype.Date{Time: dateOnlyUTC(start), Valid: true},
-		Date_2: pgtype.Date{Time: dateOnlyUTC(end), Valid: true},
-	})
-	if err != nil {
-		return nil, err
-	}
-	set := map[string]bool{}
-	for _, d := range rows {
-		if d.Valid {
-			set[d.Time.Format("2006-01-02")] = true
-		}
-	}
-	return set, nil
-}
-
 // ComputeLeaveDayCount computes the working-day count for a leave request given
-// the employee's branch and date range (skips non-work days and public holidays).
+// the employee's branch and date range (skips non-work days and days the branch is closed).
 func ComputeLeaveDayCount(ctx context.Context, qtx *db.Queries, branchID pgtype.UUID, start, end time.Time) (int, error) {
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchID)
-	holidays, err := HolidaySetInRange(ctx, qtx, start, end)
+	branch := branchID
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, start, end)
 	if err != nil {
 		return 0, err
 	}
-	return CountWorkingDays(start, end, workDays, holidays), nil
+	return CountWorkingDays(start, end, workDays, closed), nil
 }
 
 // ApproveResult summarizes an approval, listing the work days whose attendance
@@ -442,15 +425,16 @@ func ApproveLeaveWith(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest
 	start := req.StartDate.Time
 	end := req.EndDate.Time
 
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, req.EmployeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, start, end)
+	branch := branchForEmployee(ctx, qtx, req.EmployeeID)
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, start, end)
 	if err != nil {
 		return nil, err
 	}
 
 	res := &ApproveResult{SkippedDays: []string{}, OverQuota: []QuotaShortfall{}}
 	var covered []time.Time
-	for _, d := range WorkingDaysInRange(start, end, workDays, holidays) {
+	for _, d := range WorkingDaysInRange(start, end, workDays, closed) {
 		hasCheckIn, err := qtx.HasCheckInOnDate(ctx, &db.HasCheckInOnDateParams{
 			EmployeeID: req.EmployeeID,
 			Date:       pgtype.Date{Time: d, Valid: true},
@@ -582,12 +566,13 @@ func ReevaluatePastDays(ctx context.Context, qtx *db.Queries, employeeID pgtype.
 // ReevaluateLeaveRequest re-judges the past days of an approved leave request,
 // e.g. after its doctor's note was recorded.
 func ReevaluateLeaveRequest(ctx context.Context, qtx *db.Queries, req *db.LeaveRequest) error {
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, req.EmployeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, req.StartDate.Time, req.EndDate.Time)
+	branch := branchForEmployee(ctx, qtx, req.EmployeeID)
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, req.StartDate.Time, req.EndDate.Time)
 	if err != nil {
 		return err
 	}
-	return ReevaluatePastDays(ctx, qtx, req.EmployeeID, WorkingDaysInRange(req.StartDate.Time, req.EndDate.Time, workDays, holidays))
+	return ReevaluatePastDays(ctx, qtx, req.EmployeeID, WorkingDaysInRange(req.StartDate.Time, req.EndDate.Time, workDays, closed))
 }
 
 // DefaultCancelFrom is the first day a cancellation releases when none is
@@ -636,12 +621,13 @@ func CancelApprovedLeave(ctx context.Context, qtx *db.Queries, req *db.LeaveRequ
 		}
 	}
 
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, req.EmployeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, from, end)
+	branch := branchForEmployee(ctx, qtx, req.EmployeeID)
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, from, end)
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range WorkingDaysInRange(from, end, workDays, holidays) {
+	for _, d := range WorkingDaysInRange(from, end, workDays, closed) {
 		pgDate := pgtype.Date{Time: d, Valid: true}
 		res.ReleasedDays++
 		// Today and later: a day with no punch simply has no record yet.
@@ -698,8 +684,9 @@ func GetUnpaidLeaveDays(ctx context.Context, qtx *db.Queries, employeeID pgtype.
 		return 0, nil
 	}
 
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, employeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, from, to)
+	branch := branchForEmployee(ctx, qtx, employeeID)
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, from, to)
 	if err != nil {
 		return 0, err
 	}
@@ -715,7 +702,7 @@ func GetUnpaidLeaveDays(ctx context.Context, qtx *db.Queries, employeeID pgtype.
 		if e.After(to) {
 			e = to
 		}
-		total += CountWorkingDays(s, e, workDays, holidays)
+		total += CountWorkingDays(s, e, workDays, closed)
 	}
 	return total, nil
 }

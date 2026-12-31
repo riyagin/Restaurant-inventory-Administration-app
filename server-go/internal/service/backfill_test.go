@@ -21,12 +21,13 @@ func TestBackfillKind(t *testing.T) {
 		name    string
 		st      service.BackfillDayState
 		date    time.Time
-		holiday bool
+		closed  bool
 		want    string
 	}{
 		{"today is not history", service.BackfillDayState{}, today, false, service.BackfillFuture},
 		{"before join", service.BackfillDayState{Exists: true, Status: "absent"}, join.AddDate(0, 0, -1), false, service.BackfillBeforeJoin},
-		{"holiday, no record", service.BackfillDayState{}, day, true, service.BackfillHoliday},
+		{"branch closed, no record", service.BackfillDayState{}, day, true, service.BackfillClosed},
+		{"closed record", service.BackfillDayState{Exists: true, Status: "closed"}, day, false, service.BackfillClosed},
 		{"no record", service.BackfillDayState{}, day, false, service.BackfillEmpty},
 		{"punch wins over backfill", service.BackfillDayState{Exists: true, Status: "present", IsBackfill: true, HasPunch: true}, day, false, service.BackfillPunch},
 		{"leave", service.BackfillDayState{Exists: true, Status: "leave"}, day, false, service.BackfillLeave},
@@ -36,11 +37,11 @@ func TestBackfillKind(t *testing.T) {
 		{"manual correction", service.BackfillDayState{Exists: true, Status: "present"}, day, false, service.BackfillManual},
 	}
 	for _, c := range cases {
-		if got := service.BackfillKind(c.st, c.date, join, today, c.holiday); got != c.want {
+		if got := service.BackfillKind(c.st, c.date, join, today, c.closed); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
 	}
-	for _, k := range []string{service.BackfillPunch, service.BackfillLeave, service.BackfillManual, service.BackfillFuture, service.BackfillBeforeJoin, service.BackfillHoliday} {
+	for _, k := range []string{service.BackfillPunch, service.BackfillLeave, service.BackfillManual, service.BackfillFuture, service.BackfillBeforeJoin, service.BackfillClosed} {
 		if service.BackfillEditable(k) {
 			t.Errorf("%s must be locked", k)
 		}

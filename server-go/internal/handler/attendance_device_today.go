@@ -89,7 +89,7 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 		        WHERE p.employee_id = r.id AND p.punched_at = ar.check_out LIMIT 1),
 		       sd.id::text, sd.code, sd.name, sd.start1, COALESCE(sd.end2, sd.end1), sd.color,
 		       dv.id::text, dv.name, lv.name,
-		       EXISTS (SELECT 1 FROM public_holidays ph WHERE ph.date = $3)
+		       `+service.BindRosterDate(service.ClosedOnDateSQL, "$3")+`
 		FROM roster r
 		JOIN employees e ON e.id = r.id`+service.BindRosterDate(service.RosterDayJoins, "$3")+`
 		ORDER BY r.is_visitor, r.full_name`, dev.BranchID, dev.DeviceID, pgToday)
@@ -113,13 +113,13 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 			shColor, dvID, dvName pgtype.Text
 			leaveName             pgtype.Text
 			shStart, shEnd        pgtype.Time
-			holiday               bool
+			closed                bool
 		)
 		if err := rows.Scan(&e.EmployeeCode, &e.FullName, &photo, &e.IsVisitor, &facePhoto,
 			&status, &checkIn, &checkOut, &inSrc, &outSrc,
 			&e.IsLate, &lateMin, &e.IsEarlyLeave, &inTS, &outTS,
 			&shID, &shCode, &shName, &shStart, &shEnd, &shColor, &dvID, &dvName, &leaveName,
-			&holiday); err != nil {
+			&closed); err != nil {
 			log.Printf("attendance device today: scan failed: %v", err)
 			respondError(w, http.StatusInternalServerError, "gagal mengambil kehadiran hari ini")
 			return
@@ -146,7 +146,7 @@ func (h *AttendanceDeviceHandler) Today(w http.ResponseWriter, r *http.Request) 
 		}
 		e.LeaveTypeName = textPtr(leaveName)
 		e.Arrival = service.ArrivalState(checkIn.Valid || status.String == "present", status.String,
-			leaveName.Valid, holiday, start, now)
+			leaveName.Valid, closed, start, now)
 		if e.Arrival == service.ArrivalNotArrived {
 			e.MinutesOverdue = int(now.Sub(*start).Minutes())
 		}

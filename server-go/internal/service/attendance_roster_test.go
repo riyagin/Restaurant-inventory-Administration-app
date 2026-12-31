@@ -21,7 +21,7 @@ func TestArrivalState(t *testing.T) {
 		checkedIn bool
 		status    string
 		onLeave   bool
-		holiday   bool
+		closed    bool
 		start     *time.Time
 		now       time.Time
 		want      string
@@ -29,14 +29,15 @@ func TestArrivalState(t *testing.T) {
 		{"checked in beats everything", true, "leave", true, true, start, after, ArrivalArrived},
 		{"approved leave", false, "", true, false, start, after, ArrivalLeave},
 		{"leave record", false, "leave", false, false, start, after, ArrivalLeave},
-		{"public holiday", false, "", false, true, start, after, ArrivalHoliday},
+		{"branch closed", false, "", false, true, start, after, ArrivalClosed},
+		{"closed record", false, "closed", false, false, start, after, ArrivalClosed},
 		{"not rostered", false, "", false, false, nil, after, ArrivalNoShift},
 		{"shift not started", false, "", false, false, start, before, ArrivalUpcoming},
 		{"shift started, no punch", false, "", false, false, start, after, ArrivalNotArrived},
 		{"marked absent", false, "absent", false, false, start, after, ArrivalNotArrived},
 	}
 	for _, c := range cases {
-		if got := ArrivalState(c.checkedIn, c.status, c.onLeave, c.holiday, c.start, c.now); got != c.want {
+		if got := ArrivalState(c.checkedIn, c.status, c.onLeave, c.closed, c.start, c.now); got != c.want {
 			t.Errorf("%s: got %s, want %s", c.name, got, c.want)
 		}
 	}

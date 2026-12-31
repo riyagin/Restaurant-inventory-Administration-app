@@ -471,6 +471,24 @@ tr:hover td { background: var(--surface-2); }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(12, 14, 20, 0.5); display: flex; align-items: center; justify-content: center; z-index: var(--z-modal); padding: 1rem; }
 .modal-card { width: 100%; max-width: 440px; padding: 1.75rem; }
 .modal-card h2 { font-size: 1.05rem; margin-bottom: 0.75rem; }
+
+/* Kalender Operasional (Pengaturan Absensi): closed days and public holidays */
+.opcal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.opcal-head { font-size: 0.72rem; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.4px; padding: 0 4px 2px; }
+.opcal-day { display: flex; flex-direction: column; align-items: stretch; gap: 3px; min-height: 76px; padding: 5px 6px; text-align: left;
+  background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; font: inherit; color: inherit; overflow: hidden; }
+.opcal-day:hover { border-color: var(--accent); }
+.opcal-day:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.opcal-day.is-closed { background: #fdf1f0; border-color: #f0c4bf; }
+.opcal-day.is-today .opcal-num { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 6px; }
+.opcal-num { align-self: flex-start; font-size: 0.8rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.opcal-tag { display: block; font-size: 0.68rem; line-height: 1.25; padding: 1px 5px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.opcal-tag.closed { background: #f6d5d1; color: #8e2a1f; font-weight: 600; }
+.opcal-tag.holiday { background: #f3e5f5; color: #6a1b9a; }
+.opcal-sub { font-size: 0.8rem; font-weight: 600; color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.4px; margin: 0.5rem 0 0.4rem; }
+.opcal-list { list-style: none; margin: 0 0 0.25rem; padding: 0; display: grid; gap: 0.4rem; }
+.opcal-list li { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.88rem; }
+@media (max-width: 640px) { .opcal-day { min-height: 54px; padding: 3px 4px; } .opcal-tag { font-size: 0.6rem; padding: 0 3px; } }
 .modal-summary { display: flex; flex-wrap: wrap; gap: 0.35rem 1.25rem; margin-bottom: 1.25rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line-soft); font-size: 0.85rem; color: var(--ink-3); }
 .modal-summary strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 
@@ -1254,6 +1272,7 @@ tr.approval-row-fresh td { animation: approval-flash 2.4s ease-out; }
 .bf-cell.k-manual { background: #eef3ef; color: #3f6650; }
 .bf-cell.k-leave { background: var(--st-paid-bg); color: var(--st-paid-ink); }
 .bf-cell.k-holiday { background: #f1e7f7; color: #6a1b9a; }
+.bf-cell.k-closed { background: #fdf1f0; color: #8e2a1f; }
 .bf-cell.k-before_join, .bf-cell.k-future { background: repeating-linear-gradient(45deg, #f3f4f6, #f3f4f6 4px, #e9ebef 4px, #e9ebef 8px); color: transparent; }
 .bf-cell.pend { box-shadow: 0 0 0 2px var(--ink); }
 .bf-cell.p-present { background: #c9ebd7; color: #0d5a33; }

@@ -181,7 +181,10 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                   onChange={(e) => setOvertimeHours(e.target.value)}
                   style={{ width: '100%', padding: 8, borderRadius: 6, border: '1px solid #ccd' }} />
                 <p style={{ fontSize: 11, color: '#9aa', margin: '2px 0 10px' }}>
-                  Diisi manual — tidak dihitung otomatis dari jam absensi.
+                  Dari pengajuan lembur disetujui: {Number(line.overtime_request_hours ?? 0)} jam
+                  {Number(line.overtime_hours ?? 0) !== Number(line.overtime_request_hours ?? 0) &&
+                    ` (koreksi ${Number(line.overtime_hours ?? 0) - Number(line.overtime_request_hours ?? 0) > 0 ? '+' : ''}${+(Number(line.overtime_hours ?? 0) - Number(line.overtime_request_hours ?? 0)).toFixed(2)} jam)`}.
+                  Pengajuan yang disetujui/dibatalkan kemudian ikut masuk; koreksi Anda tetap dipertahankan.
                 </p>
                 <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }} title="Dibayar seperti hari biasa; uang makan hari itu 2× dan diberikan tunai, tidak masuk gaji bulanan">Hari Libur Nasional (masuk kerja) — uang makan 2×, tunai</label>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>

@@ -21,21 +21,22 @@ const (
 	ArrivalUpcoming   = "upcoming"    // rostered, shift has not started yet
 	ArrivalArrived    = "arrived"     // checked in
 	ArrivalLeave      = "leave"       // approved leave (libur) for the day
-	ArrivalHoliday    = "holiday"     // public holiday, no check-in
+	ArrivalClosed     = "closed"      // branch closed that day (branch_closures), no check-in
 	ArrivalNoShift    = "no_shift"    // not rostered and not checked in
 )
 
 // ArrivalState classifies one employee's day. shiftStart is the first
 // segment's start on the day's date in WIB (nil = not rostered); now is the
-// current instant. A past date never reads "upcoming".
-func ArrivalState(checkedIn bool, status string, onLeave, holiday bool, shiftStart *time.Time, now time.Time) string {
+// current instant. A past date never reads "upcoming". A public holiday is a
+// normal work day; only a closed branch excuses the day.
+func ArrivalState(checkedIn bool, status string, onLeave, closed bool, shiftStart *time.Time, now time.Time) string {
 	switch {
 	case checkedIn:
 		return ArrivalArrived
 	case onLeave || status == "leave":
 		return ArrivalLeave
-	case holiday || status == "holiday":
-		return ArrivalHoliday
+	case closed || status == "closed" || status == "holiday":
+		return ArrivalClosed
 	case shiftStart == nil:
 		return ArrivalNoShift
 	case now.Before(*shiftStart):
@@ -118,15 +119,16 @@ LEFT JOIN LATERAL (
     AND lr.start_date <= $date AND lr.end_date >= $date
   LIMIT 1) lv ON true`
 
+// ClosedOnDateSQL is true when employee e's branch is closed on $date (its own
+// closure or a company-wide one). Bind $date as for RosterDayJoins.
+const ClosedOnDateSQL = `EXISTS (SELECT 1 FROM branch_closures bc
+  WHERE bc.date = $date AND (bc.branch_id IS NULL OR bc.branch_id = e.branch_id))`
+
 // LoadRoster returns every active employee (of branchID, or all branches when
 // branchID is invalid) for date, with the day's shift, division, record and
 // arrival state.
 func LoadRoster(ctx context.Context, pool *pgxpool.Pool, branchID pgtype.UUID, date, now time.Time) ([]RosterEntry, error) {
 	pgDate := pgtype.Date{Time: date, Valid: true}
-	var holiday bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public_holidays WHERE date = $1)`, pgDate).Scan(&holiday); err != nil {
-		return nil, err
-	}
 
 	rows, err := pool.Query(ctx, `
 SELECT e.id::text, e.employee_code, e.full_name, e.branch_id::text, b.name,
@@ -136,7 +138,7 @@ SELECT e.id::text, e.employee_code, e.full_name, e.branch_id::text, b.name,
        dv.id::text, dv.name,
        ar.status, ar.check_in, ar.check_out, ar.check_in_source, ar.check_out_source,
        COALESCE(ar.is_late, false), COALESCE(ar.late_minutes, 0), COALESCE(ar.is_early_leave, false),
-       lv.name
+       lv.name, `+bindDate(ClosedOnDateSQL, "$1")+`
 FROM employees e
 JOIN branches b ON b.id = e.branch_id`+bindDate(RosterDayJoins, "$1")+`
 WHERE e.status = 'active' AND ($2::uuid IS NULL OR e.branch_id = $2)
@@ -157,11 +159,12 @@ ORDER BY b.name, e.full_name`, pgDate, branchID)
 			status, inSrc, outSrc, leaveName pgtype.Text
 			checkIn, checkOut                pgtype.Timestamptz
 			lateMin                          int32
+			closed                           bool
 		)
 		if err := rows.Scan(&x.EmployeeID, &x.EmployeeCode, &x.FullName, &x.BranchID, &x.BranchName, &face,
 			&shID, &shCode, &shName, &shStart, &shEnd, &shColor, &dvID, &dvName,
 			&status, &checkIn, &checkOut, &inSrc, &outSrc,
-			&x.IsLate, &lateMin, &x.IsEarlyLeave, &leaveName); err != nil {
+			&x.IsLate, &lateMin, &x.IsEarlyLeave, &leaveName, &closed); err != nil {
 			return nil, err
 		}
 		x.LateMinutes = int(lateMin)
@@ -189,7 +192,7 @@ ORDER BY b.name, e.full_name`, pgDate, branchID)
 			start = ShiftStartOn(date, shStart)
 		}
 		// present without a punch (Dinas Luar, a manual "hadir") has arrived too.
-		x.Arrival = ArrivalState(x.CheckIn != nil || status.String == "present", status.String, leaveName.Valid, holiday, start, now)
+		x.Arrival = ArrivalState(x.CheckIn != nil || status.String == "present", status.String, leaveName.Valid, closed, start, now)
 		if x.Arrival == ArrivalNotArrived {
 			x.MinutesOverdue = int(now.Sub(*start).Minutes())
 		}

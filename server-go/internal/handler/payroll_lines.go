@@ -414,7 +414,9 @@ func (h *PayrollHandler) RegenerateLine(w http.ResponseWriter, r *http.Request) 
 		respondError(w, http.StatusInternalServerError, "gagal mengevaluasi ulang skor kinerja")
 		return
 	}
-	if err := h.regenerateSingle(ctx, qtx, period, pgEmpID); err != nil {
+	// Overtime days and the reviewer's hour correction survive the rebuild;
+	// the hours themselves follow today's approved requests.
+	if err := h.regenerateSingle(ctx, qtx, period, pgEmpID, service.KeptOvertimeFromLine(existing)); err != nil {
 		if errors.Is(err, errNoWageStructure) {
 			respondError(w, http.StatusBadRequest, "karyawan tidak memiliki struktur gaji aktif")
 			return
@@ -581,7 +583,9 @@ func (h *PayrollHandler) ReviewAll(w http.ResponseWriter, r *http.Request) {
 }
 
 // regenerateSingle is service.GenerateLines for one employee; keep the two in step.
-func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod, empID pgtype.UUID) error {
+// The one difference: keep carries the old line's overtime input (days and the
+// correction to the request hours), which a fresh line would not have.
+func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod, empID pgtype.UUID, keep service.KeptOvertime) error {
 	mult, err := service.LoadMultipliers(ctx, qtx)
 	if err != nil {
 		return err
@@ -683,14 +687,11 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		return err
 	}
 
-	overtimeHours, err := qtx.SumOvertimeHoursForEmployee(ctx, &db.SumOvertimeHoursForEmployeeParams{
-		EmployeeID: empID,
-		Date:       pgtype.Date{Time: start, Valid: true},
-		Date_2:     pgtype.Date{Time: end, Valid: true},
-	})
+	approvedOvertime, err := service.ApprovedOvertimeHours(ctx, qtx, empID, start, end)
 	if err != nil {
 		return err
 	}
+	overtimeHours := keep.Hours(approvedOvertime)
 
 	installments, err := service.GetPendingInstallments(ctx, qtx, empID, periodMonth)
 	if err != nil {
@@ -741,7 +742,7 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	calc := service.CalcLine(service.CalcLineInput{
 		BaseSalary:              baseSalary,
 		DailyRate:               dailyRate,
-		OvertimeDays:            0,
+		OvertimeDays:            keep.Days,
 		OvertimeHours:           overtimeHours,
 		OvertimeHourlyRate:      hourlyRate,
 		PublicHolidayDays:       float64(holidayCount),
@@ -764,7 +765,7 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		WageStructureID:         ws.ID,
 		BaseSalary:              baseSalary,
 		DailyRate:               dailyRate,
-		OvertimeDays:            service.NumericFromFloat(0),
+		OvertimeDays:            service.NumericFromFloat(keep.Days),
 		PublicHolidayDays:       service.NumericFromFloat(float64(holidayCount)),
 		OvertimeAmount:          calc.OvertimeAmount,
 		PublicHolidayAmount:     calc.PublicHolidayAmount,
@@ -803,6 +804,11 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	}
 	if err := qtx.SetPayrollLineHolidayRate(ctx, &db.SetPayrollLineHolidayRateParams{
 		ID: line.ID, PublicHolidayRate: holidayRate,
+	}); err != nil {
+		return err
+	}
+	if err := qtx.SetPayrollLineOvertimeRequestHours(ctx, &db.SetPayrollLineOvertimeRequestHoursParams{
+		ID: line.ID, OvertimeRequestHours: service.NumericFromFloat(approvedOvertime),
 	}); err != nil {
 		return err
 	}

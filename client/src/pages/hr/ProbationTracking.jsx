@@ -17,7 +17,7 @@ const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('id-ID', { day: 'nume
 const isoDay = (d) => (d ? String(d).slice(0, 10) : '');
 const errMsg = (e, fallback) => e?.response?.data?.error || fallback;
 
-const ATT_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional' };
+const ATT_LABEL = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional', closed: 'Cabang Tutup' };
 const TYPE_LABEL = { permanent: 'Tetap', contract: 'Kontrak', probation: 'Masa Percobaan' };
 
 function remainingLabel(days) {

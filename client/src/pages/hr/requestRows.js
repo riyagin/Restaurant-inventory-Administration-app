@@ -9,7 +9,7 @@ const KEY_PREFIX = { leave: 'leave', overtime: 'ot', shift: 'shift', permission:
 
 // Ubah Status Kehadiran: the requested kind, and the day's status when filed.
 const ATT_KIND_LABEL = { present: 'Hadir', late: 'Terlambat', no_punch: 'Hadir Tanpa Absen', absent: 'Alpa', shift: 'Atur Shift' };
-const ATT_PREV_LABEL = { present: 'Hadir', absent: 'Alpa', holiday: 'Libur Nasional', leave: 'Libur' };
+const ATT_PREV_LABEL = { present: 'Hadir', absent: 'Alpa', holiday: 'Libur Nasional', closed: 'Cabang Tutup', leave: 'Libur' };
 export const rowKey = (type, id) => `${KEY_PREFIX[type]}-${id}`;
 
 export const PAGE_SIZE = 25;

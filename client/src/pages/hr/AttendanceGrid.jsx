@@ -96,6 +96,7 @@ function getCellInfo(rec) {
   if (status === 'leave' && rec.is_leave_swap) return { bg: '#e0f2f1', border: '#26a69a', color: '#00695c', label: rec.is_leave_punch ? 'TL!' : 'TL' };
   if (status === 'leave')   return { bg: '#e3f2fd', border: '#42a5f5', color: '#1565c0', label: rec.is_leave_punch ? '!' : '' };
   if (status === 'holiday') return { bg: '#f3e5f5', border: '#ab47bc', color: '#6a1b9a', label: '' };
+  if (status === 'closed')  return { bg: '#fdf1f0', border: '#e57368', color: '#8e2a1f', label: 'X' };
 
   // present
   if (parts.length === 0)              return { bg: '#e8f5e9', border: rec.no_shift ? '#9e9e9e' : '#66bb6a', color: rec.no_shift ? '#616161' : '#2e7d32', label };
@@ -134,7 +135,7 @@ function cellTooltip(iso, rec) {
   const dateLabel = new Date(iso + 'T00:00:00').toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long' });
   if (!rec) return `${dateLabel}\nTidak ada data`;
 
-  const STATUS_LABEL = { present: 'Hadir', absent: 'Absen', leave: 'Libur', holiday: 'Libur Nasional' };
+  const STATUS_LABEL = { present: 'Hadir', absent: 'Absen', leave: 'Libur', holiday: 'Libur Nasional', closed: 'Cabang tutup' };
   const lines = [`${dateLabel}`, `Status: ${rec.status === 'leave' && rec.is_leave_swap ? 'Tukar Libur (dicatat setelah harinya lewat)' : (STATUS_LABEL[rec.status] ?? rec.status)}`];
 
   const ci = fmtTime(rec.check_in);

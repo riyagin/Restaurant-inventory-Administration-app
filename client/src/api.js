@@ -605,6 +605,10 @@ export const setBranchAttendanceMode  = (branchId, data) => api.put(`/hr/attenda
 export const getPublicHolidays  = () => api.get('/hr/attendance/holidays');
 export const createPublicHoliday = (data) => api.post('/hr/attendance/holidays', data);
 export const deletePublicHoliday = (id) => api.delete(`/hr/attendance/holidays/${id}`);
+// Hari tutup cabang (branch_id null = semua cabang) + libur nasional in one window, for the calendar.
+export const getAttendanceCalendar = (from, to) => api.get('/hr/attendance/closures', { params: { from, to } });
+export const createBranchClosure  = (data) => api.post('/hr/attendance/closures', data);
+export const deleteBranchClosure  = (id) => api.delete(`/hr/attendance/closures/${id}`);
 
 // Attendance devices
 export const getAttendanceDevices  = () => api.get('/hr/attendance/devices');

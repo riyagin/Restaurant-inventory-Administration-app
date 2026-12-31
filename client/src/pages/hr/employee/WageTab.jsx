@@ -75,14 +75,16 @@ const OT_MIN = 1;
 const OT_MAX = 5;
 
 // The employee's own overtime multiplier, edited in place. Saved through
-// PUT …/overtime-rate; payroll lines generated or reviewed afterwards use it.
+// PUT …/overtime-rate; the server re-prices the employee's open payroll lines
+// in the same save (closed periods keep what they paid).
 function OvertimeMultiplierEditor({ employeeId, multiplier, editable, onSaved }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  const start = () => { setValue(String(multiplier ?? '')); setError(''); setEditing(true); };
+  const start = () => { setValue(String(multiplier ?? '')); setError(''); setNotice(''); setEditing(true); };
   const num = Number(String(value).replace(',', '.'));
   const valid = value !== '' && Number.isFinite(num) && num >= OT_MIN && num <= OT_MAX;
 
@@ -93,6 +95,9 @@ function OvertimeMultiplierEditor({ employeeId, multiplier, editable, onSaved })
     try {
       const { data } = await setEmployeeOvertimeRate(employeeId, num);
       setEditing(false);
+      setNotice(data.repriced_lines > 0
+        ? `${data.repriced_lines} baris penggajian terbuka dihitung ulang`
+        : '');
       onSaved?.(data.overtime_multiplier);
     } catch (err) {
       setError(err.response?.data?.error || 'Gagal menyimpan pengali lembur');
@@ -106,6 +111,7 @@ function OvertimeMultiplierEditor({ employeeId, multiplier, editable, onSaved })
       <span style={{ fontSize: '0.85rem', fontWeight: 400, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
         Pengali <strong>{multiplier != null ? fmtX(multiplier) : '-'}</strong>
         {editable && <button type="button" className="btn btn-secondary btn-sm" onClick={start}>Ubah</button>}
+        {notice && <span style={{ color: '#1e7e34' }}>{notice}</span>}
       </span>
     );
   }

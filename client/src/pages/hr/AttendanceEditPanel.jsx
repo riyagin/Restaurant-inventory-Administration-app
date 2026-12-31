@@ -33,7 +33,7 @@ const TIMED = ['present', 'late', 'half', 'served'];
 // The day's outcome in the panel's vocabulary.
 function outcomeOf(d) {
   if (!d || !d.status) return 'none';
-  if (d.status !== 'present') return d.status; // absent | leave | holiday
+  if (d.status !== 'present') return d.status; // absent | leave | closed
   if (d.served_shift) return 'served';
   if (d.is_half_day) return 'half';
   if (d.is_no_punch) return 'no_punch';
@@ -41,11 +41,11 @@ function outcomeOf(d) {
   return 'present';
 }
 
-const OUTCOME_LABEL = { ...KIND_LABEL, none: 'Tidak ada catatan', holiday: 'Libur Nasional' };
+const OUTCOME_LABEL = { ...KIND_LABEL, none: 'Tidak ada catatan', holiday: 'Libur Nasional', closed: 'Cabang Tutup' };
 const STRIP = {
   present: ['H', '#e7f4ea', '#1b5e20'], late: ['T', '#fff4e5', '#8a4b0f'], half: ['½', '#fff4e5', '#8a4b0f'],
   no_punch: ['H', '#ede7f6', '#4527a0'], served: ['H', '#e7f4ea', '#1b5e20'], absent: ['A', '#fdecea', '#b71c1c'],
-  leave: ['L', '#e3f2fd', '#0d47a1'], holiday: ['N', '#f3e5f5', '#6a1b9a'], none: ['–', '#f1f3f5', '#646b7a'],
+  leave: ['L', '#e3f2fd', '#0d47a1'], holiday: ['N', '#f3e5f5', '#6a1b9a'], closed: ['X', '#fdf1f0', '#8e2a1f'], none: ['–', '#f1f3f5', '#646b7a'],
 };
 
 const addDays = (iso, n) => {
@@ -77,7 +77,7 @@ function draftFor(day, kind, shifts) {
 
 // Which kind the form opens on: the day's own outcome, except that a day
 // someone opens to fix (Alpa, Libur, nothing recorded) is usually a Hadir.
-const initialKind = (o) => (['absent', 'leave', 'none', 'holiday'].includes(o) ? 'present' : o);
+const initialKind = (o) => (['absent', 'leave', 'none', 'holiday', 'closed'].includes(o) ? 'present' : o);
 
 // The parent keys this panel by employee + date, so moving to another day
 // starts from a fresh state.
@@ -286,7 +286,7 @@ export default function AttendanceEditPanel({ employee, date, onDateChange, onCl
               );
             })}
           </div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--ink-3)', marginTop: '0.25rem' }}>H Hadir · T Terlambat · ½ Setengah hari · A Alpa · L Libur · N Libur Nasional — klik hari untuk mengubahnya</div>
+          <div style={{ fontSize: '0.7rem', color: 'var(--ink-3)', marginTop: '0.25rem' }}>H Hadir · T Terlambat · ½ Setengah hari · A Alpa · L Libur · X Cabang tutup — klik hari untuk mengubahnya</div>
         </div>
       )}
 

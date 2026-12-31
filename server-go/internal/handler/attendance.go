@@ -33,7 +33,7 @@ func NewAttendanceHandler(pool *pgxpool.Pool, queries *db.Queries) *AttendanceHa
 
 // List — GET /api/hr/attendance?date_from=&date_to=&branch_id=&employee_id=&status=&source=&anomaly_only=&include_inactive=
 // Manajemen Absensi adds: division_id (or "none"), position_id, shift (name or "none"), location (remote|home),
-// no_punch=true, group (present|late|absent|leave|holiday|review|corrected) and
+// no_punch=true, group (present|late|absent|leave|closed|review|corrected) and
 // with_counts=true (each group's count under the other filters, in "counts").
 const noShiftSQL = `(ar.status = 'present' AND ar.served_shift_id IS NULL AND NOT EXISTS (
 		SELECT 1 FROM shift_assignments sa WHERE sa.employee_id = ar.employee_id AND sa.date = ar.date))`
@@ -333,7 +333,8 @@ var attendanceGroupSQL = map[string]string{
 	"late":    "(ar.status = 'present' AND ar.is_late)",
 	"absent":  "ar.status = 'absent'",
 	"leave":   "ar.status = 'leave'",
-	"holiday": "ar.status = 'holiday'",
+	// Branch closed that day (branch_closures); 'holiday' is the legacy status.
+	"closed": "ar.status IN ('closed', 'holiday')",
 	// Needs a look: Alpa, any anomaly, no shift, or a change awaiting approval.
 	"review": "(ar.status = 'absent' OR ar.is_late OR ar.is_early_leave OR ar.is_missing_checkout OR ar.is_missing_checkin OR ar.is_leave_punch OR " +
 		noShiftSQL + " OR " + pendingSQL + ")",
@@ -342,7 +343,7 @@ var attendanceGroupSQL = map[string]string{
 }
 
 func (h *AttendanceHandler) groupCounts(ctx context.Context, where string, args []any) (map[string]int64, error) {
-	keys := []string{"present", "late", "absent", "leave", "holiday", "review", "corrected"}
+	keys := []string{"present", "late", "absent", "leave", "closed", "review", "corrected"}
 	cols := []string{"count(*)"}
 	for _, k := range keys {
 		cols = append(cols, fmt.Sprintf("count(*) FILTER (WHERE %s)", attendanceGroupSQL[k]))

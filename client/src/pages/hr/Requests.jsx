@@ -261,7 +261,7 @@ function LeaveCreateModal({ onClose, onSaved }) {
         <BackdatedNotice startDate={form.start_date} autoApproved={usesQuota} />
         {usesQuota && <QuotaPreview employeeId={form.employee_id} startDate={form.start_date} endDate={form.end_date} />}
         <p style={{ fontSize: '0.78rem', color: '#888', margin: '0 0 0.5rem' }}>
-          Jumlah hari dihitung otomatis oleh sistem (hari libur nasional tidak dihitung).
+          Jumlah hari dihitung otomatis oleh sistem (hari cabang tutup tidak dihitung; libur nasional tetap dihitung).
         </p>
 
         <label style={lbl}>Alasan</label>

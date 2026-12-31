@@ -158,8 +158,9 @@ type employeeOvertimeBody struct {
 
 // SetEmployeeOvertime — PUT /api/hr/employees/{id}/overtime-rate
 //
-// The employee's own overtime multiplier (hourly rate × this). Payroll lines
-// generated or reviewed afterwards use it; closed periods keep what they paid.
+// The employee's own overtime multiplier (hourly rate × this). The employee's
+// lines in open periods are re-priced in the same transaction; closed periods
+// keep what they paid. The response says how many lines moved.
 func (h *HRWagesHandler) SetEmployeeOvertime(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "id"))
 	if err != nil {
@@ -187,14 +188,26 @@ func (h *HRWagesHandler) SetEmployeeOvertime(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusInternalServerError, "gagal mengambil data karyawan")
 		return
 	}
-	if err := h.queries.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.queries.WithTx(tx)
+	if err := qtx.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{
 		Multiplier: service.NumericFromFloat(v), ID: empID,
 	}); err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal menyimpan pengali lembur")
 		return
 	}
+	repriced, err := service.ResyncOvertimeOnOpenLines(ctx, qtx, empID)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memperbarui lembur di penggajian")
+		return
+	}
 	before, _ := emp.OvertimeMultiplier.Float64Value()
-	_ = service.LogActivity(ctx, h.queries, service.LogParams{
+	_ = service.LogActivity(ctx, qtx, service.LogParams{
 		UserID:      middleware.UserIDFromCtx(ctx),
 		Username:    middleware.UsernameFromCtx(ctx),
 		Action:      "UPDATE",
@@ -202,7 +215,11 @@ func (h *HRWagesHandler) SetEmployeeOvertime(w http.ResponseWriter, r *http.Requ
 		EntityID:    id,
 		Description: fmt.Sprintf("Mengubah pengali lembur %s (%s): %s× → %s×", emp.FullName, emp.EmployeeCode, fmtMultiplier(before.Float64), fmtMultiplier(v)),
 	})
-	respondJSON(w, http.StatusOK, employeeOvertimeBody{OvertimeMultiplier: v})
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan data")
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"overtime_multiplier": v, "repriced_lines": repriced})
 }
 
 func clockHHMM(minutes int) string {

@@ -99,7 +99,7 @@ function ServiceChargeCell({ s, pool }) {
   );
 }
 
-const STATUS_LABELS = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional' };
+const STATUS_LABELS = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional', closed: 'Tutup' };
 
 // What the attendance day looks like now, for a deduction tied to one.
 function dayDetail(v) {
@@ -142,7 +142,7 @@ function ScoreExplanation({ data }) {
         <div>
           <div style={{ fontSize: '0.75rem', color: '#888' }}>Kehadiran di periode ini</div>
           <div>
-            {['present', 'leave', 'holiday', 'absent'].map(k => (
+            {['present', 'leave', 'closed', 'absent'].map(k => (
               <span key={k} style={{ marginRight: '0.75rem', color: k === 'absent' && att[k] ? '#c5221f' : undefined }}>
                 {STATUS_LABELS[k]}: <b>{att[k] || 0}</b>
               </span>

@@ -161,8 +161,9 @@ func LeavePayCutDays(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUI
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
-	workDays := LeaveScheduleForBranch(ctx, qtx, branchForEmployee(ctx, qtx, employeeID))
-	holidays, err := HolidaySetInRange(ctx, qtx, from, to)
+	branch := branchForEmployee(ctx, qtx, employeeID)
+	workDays := LeaveScheduleForBranch(ctx, qtx, branch)
+	closed, err := ClosedDaySetInRange(ctx, qtx, branch, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +177,7 @@ func LeavePayCutDays(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUI
 		if e.After(to) {
 			e = to
 		}
-		for _, d := range WorkingDaysInRange(s, e, workDays, holidays) {
+		for _, d := range WorkingDaysInRange(s, e, workDays, closed) {
 			key := d.Format("2006-01-02")
 			if seen[key] {
 				continue

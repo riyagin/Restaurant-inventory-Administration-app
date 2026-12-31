@@ -282,7 +282,7 @@ func TestMergeAttendanceEvent_HigherSourceReplacesInsideWindow(t *testing.T) {
 	}
 }
 
-// ── Reconcile predicate: skips holidays + non-work-days ──────────────────────
+// ── Reconcile predicate: skips non-work-days; a holiday is a work day ────────
 
 func TestShouldMarkAbsent(t *testing.T) {
 	workDays := []int{1, 2, 3, 4, 5, 6} // Mon-Sat
@@ -290,25 +290,24 @@ func TestShouldMarkAbsent(t *testing.T) {
 	cases := []struct {
 		name           string
 		isoWeekday     int
-		isHoliday      bool
 		hasRecord      bool
 		existingStatus string
 		want           bool
 	}{
-		{"normal work day, no record => absent", 3, false, false, "", true},
-		{"holiday => skip", 3, true, false, "", false},
-		{"sunday non-work day => skip", 7, false, false, "", false},
-		{"already has present record => skip", 2, false, true, "present", false},
-		{"already on leave => skip", 2, false, true, "leave", false},
-		{"saturday is a work day => absent", 6, false, false, "", true},
+		{"normal work day, no record => absent", 3, false, "", true},
+		{"sunday non-work day => skip", 7, false, "", false},
+		{"already has present record => skip", 2, true, "present", false},
+		{"already on leave => skip", 2, true, "leave", false},
+		{"branch closed (record written first) => skip", 2, true, "closed", false},
+		{"saturday is a work day => absent", 6, false, "", true},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := shouldMarkAbsent(c.isoWeekday, workDays, c.isHoliday, c.hasRecord, c.existingStatus)
+			got := shouldMarkAbsent(c.isoWeekday, workDays, c.hasRecord, c.existingStatus)
 			if got != c.want {
-				t.Errorf("shouldMarkAbsent(%d, holiday=%v, hasRecord=%v, %q) = %v, want %v",
-					c.isoWeekday, c.isHoliday, c.hasRecord, c.existingStatus, got, c.want)
+				t.Errorf("shouldMarkAbsent(%d, hasRecord=%v, %q) = %v, want %v",
+					c.isoWeekday, c.hasRecord, c.existingStatus, got, c.want)
 			}
 		})
 	}

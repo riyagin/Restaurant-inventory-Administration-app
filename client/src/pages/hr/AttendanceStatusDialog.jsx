@@ -51,6 +51,7 @@ function historyNotes(d) {
   if (d.alpha === 'quota') notes.push({ text: 'Alpha — memakai jatah libur', warn: true });
   if (d.alpha === 'unpaid') notes.push({ text: 'Alpha — tidak dibayar', warn: true });
   if (d.leave_type) notes.push({ text: d.leave_type });
+  if (d.closed_reason) notes.push({ text: `Cabang tutup: ${d.closed_reason}` });
   if (d.excused_by) notes.push({ text: PERMIT_LABELS[d.excused_by] || d.excused_by });
   if (d.status === 'present' && !d.shift) notes.push({ text: 'Tanpa shift — tidak dinilai terlambat', warn: true });
   return notes;
@@ -309,6 +310,7 @@ export default function AttendanceStatusDialog({ employee, onClose, onChanged })
             <Stat label="Terlambat" value={s.late} color={s.late ? '#a06800' : undefined} />
             <Stat label="Alpha" value={s.alpha} color={s.alpha ? '#c62828' : undefined} sub={s.alpha_unpaid ? `${s.alpha_unpaid} tidak dibayar` : null} />
             <Stat label="Libur" value={s.leave} color="#1565c0" />
+            {s.closed > 0 && <Stat label="Cabang Tutup" value={s.closed} color="#8e2a1f" />}
             <Stat label="Tidak Absen Pulang" value={s.missing_checkout} color={s.missing_checkout ? '#a06800' : undefined} />
           </div>
         )}

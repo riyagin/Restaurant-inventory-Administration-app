@@ -26,7 +26,7 @@ const BRUSHES = [
 ];
 const PENDING_GLYPH = { present: 'H', absent: 'A', leave: 'L', clear: '↺', time: '⏱' };
 // Days whose times may be set by hand (everything past except leave).
-const TIMEABLE = new Set(['empty', 'absent', 'backfill_present', 'backfill_absent', 'punch', 'manual', 'holiday']);
+const TIMEABLE = new Set(['empty', 'absent', 'backfill_present', 'backfill_absent', 'punch', 'manual', 'closed']);
 
 // What a stored day shows, and its tooltip.
 const KIND = {
@@ -37,7 +37,7 @@ const KIND = {
   punch:            { glyph: '✓',  title: 'Ada absen — data asli, terkunci' },
   manual:           { glyph: 'K',  title: 'Dikoreksi manual — terkunci' },
   leave:            { glyph: 'L',  title: 'Libur tercatat — terkunci' },
-  holiday:          { glyph: 'LN', title: 'Libur Nasional' },
+  closed:           { glyph: 'X',  title: 'Cabang tutup — terkunci' },
   before_join:      { glyph: '',   title: 'Sebelum tanggal masuk' },
   future:           { glyph: '',   title: 'Belum lewat' },
 };
@@ -566,7 +566,7 @@ export default function BackfillHistory() {
       )}
 
       <div className="bf-legend" aria-label="Keterangan">
-        {['empty', 'absent', 'backfill_present', 'backfill_absent', 'punch', 'manual', 'leave', 'holiday', 'before_join'].map((k) => (
+        {['empty', 'absent', 'backfill_present', 'backfill_absent', 'punch', 'manual', 'leave', 'closed', 'before_join'].map((k) => (
           <span key={k}><span className={`bf-cell k-${k}`} aria-hidden="true">{KIND[k].glyph}</span>{KIND[k].title}</span>
         ))}
         <span><span className="bf-cell pend p-present" aria-hidden="true">H</span>Belum disimpan</span>

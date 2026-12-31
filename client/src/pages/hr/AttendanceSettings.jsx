@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import {
   getBranches, getWorkSchedules, saveWorkSchedule,
   getBranchAttendanceModes, setBranchAttendanceMode,
-  getPublicHolidays, createPublicHoliday, deletePublicHoliday,
   getAttendanceDevices, createAttendanceDevice, setAttendanceDeviceActive, deleteAttendanceDevice,
 } from '../../api';
 import RowActions from '../../components/RowActions';
+import OperatingCalendar from './OperatingCalendar';
 
 const ISO_DAYS = [
   { n: 1, label: 'Sen' }, { n: 2, label: 'Sel' }, { n: 3, label: 'Rab' },
@@ -128,58 +128,6 @@ function ScheduleSection({ branches }) {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function HolidaySection() {
-  const [holidays, setHolidays] = useState([]);
-  const [date, setDate] = useState('');
-  const [name, setName] = useState('');
-  const [msg, setMsg] = useState('');
-
-  const load = () => getPublicHolidays().then(r => setHolidays(r.data || [])).catch(() => {});
-  useEffect(() => { load(); }, []);
-
-  const add = async () => {
-    setMsg('');
-    try {
-      await createPublicHoliday({ date, name });
-      setDate(''); setName(''); load();
-    } catch (e) {
-      setMsg(e.response?.data?.error || 'Gagal menambah hari libur');
-    }
-  };
-  const remove = async (id) => {
-    if (!window.confirm('Hapus hari libur ini?')) return;
-    await deletePublicHoliday(id); load();
-  };
-
-  return (
-    <div className="card" style={{ marginBottom: '1.5rem' }}>
-      <h2 style={{ fontSize: '1.05rem', marginBottom: '0.75rem' }}>Hari Libur Nasional</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end', marginBottom: '0.75rem' }}>
-        <div><label style={{ display: 'block', fontSize: '0.75rem', color: '#888' }}>Tanggal</label>
-          <input type="date" value={date} onChange={e => setDate(e.target.value)} /></div>
-        <div style={{ flex: 1 }}><label style={{ display: 'block', fontSize: '0.75rem', color: '#888' }}>Nama</label>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="cth. Hari Kemerdekaan" style={{ width: '100%' }} /></div>
-        <button className="btn btn-primary btn-sm" onClick={add} disabled={!date || !name.trim()}>Tambah</button>
-      </div>
-      {msg && <div className="error-msg" style={{ marginBottom: '0.5rem' }}>{msg}</div>}
-      <table>
-        <thead><tr><th>Tanggal</th><th>Nama</th><th></th></tr></thead>
-        <tbody>
-          {holidays.length === 0 ? (
-            <tr><td colSpan="3" style={{ color: '#999' }}>Belum ada hari libur.</td></tr>
-          ) : holidays.map(h => (
-            <tr key={h.id}>
-              <td>{new Date(h.date).toLocaleDateString('id-ID')}</td>
-              <td>{h.name}</td>
-              <td><button className="btn btn-secondary btn-sm" onClick={() => remove(h.id)}>Hapus</button></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   );
 }
@@ -361,7 +309,7 @@ export default function AttendanceSettings() {
       </div>
       <ScheduleSection branches={branches} />
       <AttendanceSourceSection />
-      <HolidaySection />
+      <OperatingCalendar branches={branches} />
       <DeviceSection branches={branches} />
     </>
   );

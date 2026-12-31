@@ -31,8 +31,13 @@ import (
 // generation prices them; Service Charge shares are re-resolved on every
 // refresh, since a colleague's new grade moves everyone's share.
 //
-// The other inputs are kept as they stand: reviewer-entered overtime days and
-// hours, holiday days, components the grade does not touch (and grade-linked
+// Overtime hours follow the approved overtime requests by the change since the
+// last sync (SyncedOvertimeHours, service/payroll_overtime.go), so a request
+// approved or cancelled after generation reaches the line and the reviewer's
+// correction stays.
+//
+// The other inputs are kept as they stand: reviewer-entered overtime days,
+// holiday days, components the grade does not touch (and grade-linked
 // ones while the tier holds), kasbon, and the frozen daily, hourly and holiday
 // rates. The amounts derived from them (overtime, holiday uang makan, gross,
 // net) are recomputed with CalcLine and the current multipliers, exactly as
@@ -310,11 +315,19 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 		if err != nil {
 			return nil, err
 		}
+		approvedOT, err := ApprovedOvertimeHours(ctx, qtx, l.EmployeeID, period.StartDate.Time, period.EndDate.Time)
+		if err != nil {
+			return nil, err
+		}
+		prevHours := round2(numericToF(l.OvertimeHours))
+		prevSynced := round2(numericToF(l.OvertimeRequestHours))
+		otHours := SyncedOvertimeHours(prevHours, prevSynced, approvedOT)
+		approvedOT = round2(approvedOT)
 		calc := CalcLine(CalcLineInput{
 			BaseSalary:              l.BaseSalary,
 			DailyRate:               l.DailyRate,
 			OvertimeDays:            numericToFloat(l.OvertimeDays),
-			OvertimeHours:           numericToFloat(l.OvertimeHours),
+			OvertimeHours:           otHours,
 			OvertimeHourlyRate:      l.OvertimeHourlyRate,
 			PublicHolidayDays:       numericToFloat(l.PublicHolidayDays),
 			PublicHolidayRate:       l.PublicHolidayRate,
@@ -336,7 +349,8 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			GradeBefore: l.PerformanceGrade.String, GradeAfter: g.Label.String,
 		}
 
-		same := l.AllowanceTotal == g.AllowanceTotal &&
+		same := prevHours == otHours && prevSynced == approvedOT &&
+			l.AllowanceTotal == g.AllowanceTotal &&
 			l.BonusTotal == g.BonusTotal &&
 			l.ComponentDeductionTotal == g.ComponentDeduction &&
 			l.PerformanceScore == g.Score &&
@@ -359,6 +373,8 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 		if !same {
 			if err := qtx.UpdatePayrollLineDeductions(ctx, &db.UpdatePayrollLineDeductionsParams{
 				AllowanceTotal:          g.AllowanceTotal,
+				OvertimeHours:           NumericFromFloat(otHours),
+				OvertimeRequestHours:    NumericFromFloat(approvedOT),
 				BonusTotal:              g.BonusTotal,
 				ComponentDeductionTotal: g.ComponentDeduction,
 				PerformanceScore:        g.Score,

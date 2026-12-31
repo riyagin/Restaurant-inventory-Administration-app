@@ -352,21 +352,19 @@ func absDuration(d time.Duration) time.Duration {
 // shouldMarkAbsent is the pure decision predicate used by ReconcileAbsent. An
 // employee is marked absent for `date` when ALL of:
 //   - the date's ISO weekday is in the branch work_days, AND
-//   - the date is not a public holiday, AND
-//   - there is no existing record for that employee+date (hasRecord=false), AND
-//   - the existing record (if any) is not a 'leave' record.
+//   - there is no existing record for that employee+date (hasRecord=false).
+//
+// A public holiday is a normal work day. A closed branch is handled by
+// ReconcileAbsent before this predicate (it writes 'closed').
 //
 // hasRecord and existingStatus describe the current attendance_records row (if
 // any). When hasRecord is false the status is ignored.
-func shouldMarkAbsent(isoWeekday int, workDays []int, isHoliday, hasRecord bool, existingStatus string) bool {
-	if isHoliday {
-		return false
-	}
+func shouldMarkAbsent(isoWeekday int, workDays []int, hasRecord bool, existingStatus string) bool {
 	if !isWorkDay(isoWeekday, workDays) {
 		return false
 	}
 	if hasRecord {
-		// Already recorded (present/leave/absent/holiday) — never overwrite.
+		// Already recorded (present/leave/absent/closed) — never overwrite.
 		return false
 	}
 	_ = existingStatus

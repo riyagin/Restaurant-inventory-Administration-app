@@ -53,14 +53,15 @@ func TestBatchBranchAttendance(t *testing.T) {
 	emp := pgtype.UUID{Bytes: empID, Valid: true}
 	branch := pgtype.UUID{Bytes: branchID, Valid: true}
 
-	// A past work day that is not a public holiday.
+	// A past day no branch was closed (a fresh branch has only company-wide
+	// closures; a public holiday is an ordinary work day).
 	day := service.TodayWIB().AddDate(0, 0, -3)
 	for i := 0; i < 30; i++ {
-		h, err := q.IsPublicHoliday(ctx, pgtype.Date{Time: day, Valid: true})
+		closed, err := q.ListClosedBranchesOnDate(ctx, pgtype.Date{Time: day, Valid: true})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !h {
+		if len(closed) == 0 {
 			break
 		}
 		day = day.AddDate(0, 0, -1)

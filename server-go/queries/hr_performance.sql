@@ -93,15 +93,15 @@ WHERE employee_id = sqlc.arg(employee_id)
 
 -- name: CountConsecutiveAbsentDays :one
 -- Length of the run of consecutive 'absent' attendance records ending on $2
--- (inclusive). Attendance records are the unit of "consecutive", so weekends and
--- holidays (which have no record) do not break a streak. Returns 0 when the record
--- on $2 is not 'absent'.
+-- (inclusive). Attendance records are the unit of "consecutive", so days with no
+-- record and days the branch was closed ('closed', legacy 'holiday') do not break
+-- a streak. Returns 0 when the record on $2 is not 'absent'.
 SELECT COUNT(*)
 FROM (
   SELECT SUM(CASE WHEN status <> 'absent' THEN 1 ELSE 0 END)
            OVER (ORDER BY date DESC ROWS UNBOUNDED PRECEDING) AS non_absent_seen
   FROM attendance_records
-  WHERE employee_id = $1 AND date <= $2
+  WHERE employee_id = $1 AND date <= $2 AND status NOT IN ('closed', 'holiday')
 ) t
 WHERE non_absent_seen = 0;
 

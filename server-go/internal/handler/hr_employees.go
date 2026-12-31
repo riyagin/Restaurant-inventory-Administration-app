@@ -607,6 +607,11 @@ func (h *HREmployeesHandler) Update(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusInternalServerError, "gagal menyimpan pengali lembur")
 			return
 		}
+		// Open payroll lines are priced at the new multiplier at once.
+		if _, err := service.ResyncOvertimeOnOpenLines(ctx, qtx, pgID); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal memperbarui lembur di penggajian")
+			return
+		}
 	}
 
 	_ = service.LogActivity(ctx, qtx, service.LogParams{

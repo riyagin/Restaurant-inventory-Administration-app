@@ -40,6 +40,7 @@ const STATUS_META = {
   absent:  { label: 'Absen',  bg: '#fdecea', color: '#c62828', dot: '#e53935' },
   leave:   { label: 'Libur',   bg: '#e3f2fd', color: '#1565c0', dot: '#1e88e5' },
   holiday: { label: 'Libur Nasional', bg: '#f3e5f5', color: '#6a1b9a', dot: '#8e24aa' },
+  closed:  { label: 'Tutup', bg: '#fdf1f0', color: '#8e2a1f', dot: '#c0392b' },
 };
 
 
@@ -229,7 +230,7 @@ function SummaryBar({ rows, activeStatus, onStatusChange }) {
     { key: 'present', label: 'Hadir'  },
     { key: 'absent',  label: 'Absen'  },
     { key: 'leave',   label: 'Libur'   },
-    { key: 'holiday', label: 'Libur Nasional' },
+    { key: 'closed',  label: 'Tutup' },
   ];
 
   return (

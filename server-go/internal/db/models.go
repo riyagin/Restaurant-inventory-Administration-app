@@ -187,6 +187,15 @@ type Branch struct {
 	AttendanceDataThrough pgtype.Date `json:"attendance_data_through"`
 }
 
+type BranchClosure struct {
+	ID        pgtype.UUID        `json:"id"`
+	BranchID  pgtype.UUID        `json:"branch_id"`
+	Date      pgtype.Date        `json:"date"`
+	Reason    string             `json:"reason"`
+	CreatedBy pgtype.UUID        `json:"created_by"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type CashDayCount struct {
 	ID              pgtype.UUID        `json:"id"`
 	BranchID        pgtype.UUID        `json:"branch_id"`
@@ -834,6 +843,7 @@ type PayrollLine struct {
 	ProbationDays           int32              `json:"probation_days"`
 	UnusedLeaveDays         int32              `json:"unused_leave_days"`
 	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
+	OvertimeRequestHours    pgtype.Numeric     `json:"overtime_request_hours"`
 }
 
 type PayrollLineAdjustment struct {

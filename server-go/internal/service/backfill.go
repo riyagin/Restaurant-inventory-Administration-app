@@ -39,7 +39,7 @@ import (
 const (
 	BackfillFuture       = "future"           // today or later: not historical
 	BackfillBeforeJoin   = "before_join"      // before the join date: never an absence
-	BackfillHoliday      = "holiday"          // public holiday without a record
+	BackfillClosed       = "closed"           // the branch was closed (branch_closures)
 	BackfillEmpty        = "empty"            // no record yet (editable)
 	BackfillPunch        = "punch"            // has punches: real data
 	BackfillManual       = "manual"           // present without punches, set by a correction
@@ -69,22 +69,23 @@ type BackfillDayState struct {
 
 // BackfillKind classifies one employee-day for the grid and for the apply
 // check. Real data comes first: a punch, a leave or a correction is locked.
-func BackfillKind(d BackfillDayState, date, joinDate, today time.Time, holiday bool) string {
+// A public holiday is an ordinary day; a day the branch was closed is locked.
+func BackfillKind(d BackfillDayState, date, joinDate, today time.Time, closed bool) string {
 	switch {
 	case !date.Before(today):
 		return BackfillFuture
 	case date.Before(joinDate):
 		return BackfillBeforeJoin
-	case !d.Exists && holiday:
-		return BackfillHoliday
+	case !d.Exists && closed:
+		return BackfillClosed
 	case !d.Exists:
 		return BackfillEmpty
 	case d.HasPunch:
 		return BackfillPunch
 	case d.Status == "leave":
 		return BackfillLeave
-	case d.Status == "holiday":
-		return BackfillHoliday
+	case d.Status == "closed" || d.Status == "holiday":
+		return BackfillClosed
 	case d.IsBackfill && d.Status == "present":
 		return BackfillPresentSet
 	case d.IsBackfill && d.Status == "absent":
@@ -111,8 +112,8 @@ func backfillLockedReason(kind string) string {
 		return "hari ini atau setelahnya — bukan data historis"
 	case BackfillBeforeJoin:
 		return "sebelum tanggal masuk karyawan"
-	case BackfillHoliday:
-		return "libur nasional"
+	case BackfillClosed:
+		return "cabang tutup"
 	case BackfillPunch:
 		return "sudah ada absen (data asli)"
 	case BackfillLeave:
@@ -335,6 +336,25 @@ func LoadBackfillMonth(ctx context.Context, conn db.DBTX, q *db.Queries, month t
 		}
 	}
 
+	// Days each branch was closed (branch NULL = every branch).
+	closures, err := q.ListBranchClosuresInRange(ctx, &db.ListBranchClosuresInRangeParams{FromDate: pgFrom, ToDate: pgTo})
+	if err != nil {
+		return nil, err
+	}
+	closedAll := map[string]bool{}
+	closedBranch := map[[16]byte]map[string]bool{}
+	for _, c := range closures {
+		key := c.Date.Time.Format("2006-01-02")
+		if !c.BranchID.Valid {
+			closedAll[key] = true
+			continue
+		}
+		if closedBranch[c.BranchID.Bytes] == nil {
+			closedBranch[c.BranchID.Bytes] = map[string]bool{}
+		}
+		closedBranch[c.BranchID.Bytes][key] = true
+	}
+
 	scale, err := LoadGradeScale(ctx, q)
 	if err != nil {
 		return nil, err
@@ -344,8 +364,8 @@ func LoadBackfillMonth(ctx context.Context, conn db.DBTX, q *db.Queries, month t
 		e.Days = make([]string, len(dates))
 		for j, d := range dates {
 			key := d.Format("2006-01-02")
-			_, hol := holidays[key]
-			e.Days[j] = BackfillKind(states[id][key], d, joins[id], today, hol)
+			closed := closedAll[key] || (e.BranchID.Valid && closedBranch[e.BranchID.Bytes][key])
+			e.Days[j] = BackfillKind(states[id][key], d, joins[id], today, closed)
 		}
 		if t := scale.Resolve(pgtype.Int4{Int32: int32(e.Score), Valid: true}); t != nil {
 			e.Grade = t.Label

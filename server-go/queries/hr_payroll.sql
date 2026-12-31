@@ -178,9 +178,12 @@ ORDER BY e.full_name;
 -- Re-derived attendance/leave deductions, the re-resolved score and grade with
 -- the component totals they move, plus the amounts CalcLine derives from the
 -- line's own inputs (see service.RefreshPeriodDeductions). The reviewer-entered
--- inputs (overtime days/hours, holiday days) are left as they are.
+-- inputs (overtime days, holiday days) are left as they are; overtime hours move
+-- only by the change in approved overtime requests (service.SyncOvertimeHours).
 UPDATE payroll_lines
 SET allowance_total          = sqlc.arg(allowance_total),
+    overtime_hours           = sqlc.arg(overtime_hours),
+    overtime_request_hours   = sqlc.arg(overtime_request_hours),
     bonus_total              = sqlc.arg(bonus_total),
     component_deduction_total = sqlc.arg(component_deduction_total),
     performance_score        = sqlc.narg(performance_score),
@@ -463,7 +466,25 @@ WHERE payroll_line_id = sqlc.arg(payroll_line_id) AND kind = sqlc.arg(kind);
 -- name: ListOpenPayrollLinesForEmployee :many
 -- The employee's lines in periods not yet closed: the ones a kasbon change
 -- must reach (closed lines keep what they deducted).
-SELECT l.*, p.period_month
+SELECT l.*, p.period_month, p.start_date AS period_start, p.end_date AS period_end
 FROM payroll_lines l
 JOIN payroll_periods p ON p.id = l.payroll_period_id
 WHERE l.employee_id = $1 AND p.status = 'open';
+
+-- name: SetPayrollLineOvertimeRequestHours :exec
+-- The approved overtime-request total a freshly generated line was seeded from.
+UPDATE payroll_lines
+SET overtime_request_hours = sqlc.arg(overtime_request_hours)
+WHERE id = sqlc.arg(id);
+
+-- name: UpdatePayrollLineOvertime :exec
+-- Overtime re-priced on an open line (service.ResyncOvertimeOnOpenLines): the
+-- synced hours, the request total they follow, the amounts and the totals.
+UPDATE payroll_lines
+SET overtime_hours         = sqlc.arg(overtime_hours),
+    overtime_request_hours = sqlc.arg(overtime_request_hours),
+    overtime_amount        = sqlc.arg(overtime_amount),
+    overtime_hourly_amount = sqlc.arg(overtime_hourly_amount),
+    gross_pay              = sqlc.arg(gross_pay),
+    net_pay                = sqlc.arg(net_pay)
+WHERE id = sqlc.arg(id);

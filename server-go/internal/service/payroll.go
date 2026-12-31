@@ -178,8 +178,7 @@ type CalcLineResult struct {
 // replacement for it) so both can be logged when applicable, e.g. a handful of
 // overtime hours on top of full overtime days in the same period.
 func CalcLine(in CalcLineInput) CalcLineResult {
-	overtime := roundHalfUp(in.OvertimeDays * float64(in.DailyRate) * in.OvertimeMultiplier)
-	overtimeHourly := roundHalfUp(in.OvertimeHours * float64(in.OvertimeHourlyRate) * in.OvertimeMultiplier)
+	overtime, overtimeHourly := OvertimeAmounts(in.OvertimeDays, in.OvertimeHours, in.DailyRate, in.OvertimeHourlyRate, in.OvertimeMultiplier)
 	holiday := HolidayMealExtra(in.PublicHolidayDays, in.PublicHolidayRate, in.HolidayMultiplier)
 
 	gross := in.BaseSalary + in.AllowanceTotal + in.BonusTotal + overtime + overtimeHourly + in.UnusedLeaveAmount
@@ -614,6 +613,11 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 		}
 		if err := qtx.SetPayrollLineHolidayRate(ctx, &db.SetPayrollLineHolidayRateParams{
 			ID: line.ID, PublicHolidayRate: holidayRate,
+		}); err != nil {
+			return nil, err
+		}
+		if err := qtx.SetPayrollLineOvertimeRequestHours(ctx, &db.SetPayrollLineOvertimeRequestHoursParams{
+			ID: line.ID, OvertimeRequestHours: NumericFromFloat(overtimeHours),
 		}); err != nil {
 			return nil, err
 		}

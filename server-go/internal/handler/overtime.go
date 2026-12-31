@@ -229,7 +229,16 @@ func (h *OvertimeHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	pgID := pgtype.UUID{Bytes: id, Valid: true}
 
-	if _, err := h.queries.GetOvertimeRequestByID(ctx, pgID); err != nil {
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.queries.WithTx(tx)
+
+	req, err := qtx.GetOvertimeRequestByID(ctx, pgID)
+	if err != nil {
 		if err == pgx.ErrNoRows {
 			respondError(w, http.StatusNotFound, "permintaan lembur tidak ditemukan")
 			return
@@ -238,12 +247,19 @@ func (h *OvertimeHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.queries.DeleteOvertimeRequest(ctx, pgID); err != nil {
+	if err := qtx.DeleteOvertimeRequest(ctx, pgID); err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal menghapus permintaan lembur")
 		return
 	}
+	// An approved request was paying on the employee's open lines.
+	if req.Status == "approved" {
+		if _, err := service.ResyncOvertimeOnOpenLines(ctx, qtx, req.EmployeeID); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal memperbarui lembur di penggajian")
+			return
+		}
+	}
 
-	_ = service.LogActivity(ctx, h.queries, service.LogParams{
+	_ = service.LogActivity(ctx, qtx, service.LogParams{
 		UserID:      middleware.UserIDFromCtx(ctx),
 		Username:    middleware.UsernameFromCtx(ctx),
 		Action:      "DELETE",
@@ -251,6 +267,10 @@ func (h *OvertimeHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		EntityID:    id,
 		Description: "Menghapus permintaan lembur karyawan",
 	})
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan data")
+		return
+	}
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -268,10 +288,14 @@ type overtimeDecisionBody struct {
 // CancelOvertimeRequest): sqlc generates a distinct Params/Row struct per query even
 // though the three are structurally identical, so there is no shared db.* type to
 // reference here — fn adapts each query's own types to this common shape instead.
+//
+// The decision and its effect on payroll are one transaction: when resync is
+// set (the approved hours may have moved) the employee's open payroll lines
+// are re-priced at once (service.ResyncOvertimeOnOpenLines).
 func (h *OvertimeHandler) decide(
 	w http.ResponseWriter, r *http.Request,
-	fn func(ctx context.Context, id, decidedBy pgtype.UUID, note pgtype.Text) (row any, rowID pgtype.UUID, err error),
-	logDesc, badStateMsg string,
+	fn func(ctx context.Context, qtx *db.Queries, id, decidedBy pgtype.UUID, note pgtype.Text) (row any, rowID, employeeID pgtype.UUID, err error),
+	logDesc, badStateMsg string, resync bool,
 ) {
 	id, err := parseUUID(chi.URLParam(r, "id"))
 	if err != nil {
@@ -285,7 +309,15 @@ func (h *OvertimeHandler) decide(
 	ctx := r.Context()
 	deciderID := middleware.UserIDFromCtx(ctx)
 
-	req, reqID, err := fn(ctx,
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.queries.WithTx(tx)
+
+	req, reqID, empID, err := fn(ctx, qtx,
 		pgtype.UUID{Bytes: id, Valid: true},
 		pgtype.UUID{Bytes: deciderID, Valid: deciderID != [16]byte{}},
 		pgtype.Text{String: note, Valid: note != ""},
@@ -298,8 +330,14 @@ func (h *OvertimeHandler) decide(
 		respondError(w, http.StatusInternalServerError, "gagal memproses permintaan lembur")
 		return
 	}
+	if resync {
+		if _, err := service.ResyncOvertimeOnOpenLines(ctx, qtx, empID); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal memperbarui lembur di penggajian")
+			return
+		}
+	}
 
-	_ = service.LogActivity(ctx, h.queries, service.LogParams{
+	_ = service.LogActivity(ctx, qtx, service.LogParams{
 		UserID:      deciderID,
 		Username:    middleware.UsernameFromCtx(ctx),
 		Action:      "UPDATE",
@@ -307,32 +345,51 @@ func (h *OvertimeHandler) decide(
 		EntityID:    reqID.Bytes,
 		Description: logDesc,
 	})
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan data")
+		return
+	}
 
 	respondJSON(w, http.StatusOK, req)
 }
 
+// approveOvertimeInTx approves a pending request and puts its hours on the
+// employee's open payroll lines. The single button and the queue-wide bulk
+// approval both go through it: add a rule to approving overtime here.
+// pgx.ErrNoRows means the request is not pending.
+func approveOvertimeInTx(ctx context.Context, qtx *db.Queries, id, decidedBy pgtype.UUID, note pgtype.Text) (*db.ApproveOvertimeRequestRow, error) {
+	row, err := qtx.ApproveOvertimeRequest(ctx, &db.ApproveOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := service.ResyncOvertimeOnOpenLines(ctx, qtx, row.EmployeeID); err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
 // Approve — POST /api/hr/overtime/{id}/approve (manager only)
 func (h *OvertimeHandler) Approve(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, func(ctx context.Context, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, error) {
-		row, err := h.queries.ApproveOvertimeRequest(ctx, &db.ApproveOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
+	h.decide(w, r, func(ctx context.Context, qtx *db.Queries, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, pgtype.UUID, error) {
+		row, err := approveOvertimeInTx(ctx, qtx, id, decidedBy, note)
 		if err != nil {
-			return nil, pgtype.UUID{}, err
+			return nil, pgtype.UUID{}, pgtype.UUID{}, err
 		}
-		return row, row.ID, nil
+		return row, row.ID, row.EmployeeID, nil
 	}, "Menyetujui permintaan lembur karyawan",
-		"hanya pengajuan berstatus menunggu yang dapat disetujui")
+		"hanya pengajuan berstatus menunggu yang dapat disetujui", false)
 }
 
 // Reject — POST /api/hr/overtime/{id}/reject (manager only)
 func (h *OvertimeHandler) Reject(w http.ResponseWriter, r *http.Request) {
-	h.decide(w, r, func(ctx context.Context, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, error) {
-		row, err := h.queries.RejectOvertimeRequest(ctx, &db.RejectOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
+	h.decide(w, r, func(ctx context.Context, qtx *db.Queries, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, pgtype.UUID, error) {
+		row, err := qtx.RejectOvertimeRequest(ctx, &db.RejectOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
 		if err != nil {
-			return nil, pgtype.UUID{}, err
+			return nil, pgtype.UUID{}, pgtype.UUID{}, err
 		}
-		return row, row.ID, nil
+		return row, row.ID, row.EmployeeID, nil
 	}, "Menolak permintaan lembur karyawan",
-		"hanya pengajuan berstatus menunggu yang dapat ditolak")
+		"hanya pengajuan berstatus menunggu yang dapat ditolak", false)
 }
 
 // Cancel — POST /api/hr/overtime/{id}/cancel (admin/manager, and a branch
@@ -353,13 +410,13 @@ func (h *OvertimeHandler) Cancel(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.decide(w, r, func(ctx context.Context, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, error) {
-		row, err := h.queries.CancelOvertimeRequest(ctx, &db.CancelOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
+	h.decide(w, r, func(ctx context.Context, qtx *db.Queries, id, decidedBy pgtype.UUID, note pgtype.Text) (any, pgtype.UUID, pgtype.UUID, error) {
+		row, err := qtx.CancelOvertimeRequest(ctx, &db.CancelOvertimeRequestParams{ID: id, DecidedBy: decidedBy, DecisionNote: note})
 		if err != nil {
-			return nil, pgtype.UUID{}, err
+			return nil, pgtype.UUID{}, pgtype.UUID{}, err
 		}
-		return row, row.ID, nil
+		return row, row.ID, row.EmployeeID, nil
 	}, "Membatalkan permintaan lembur karyawan",
-		"hanya pengajuan menunggu atau disetujui yang dapat dibatalkan")
+		"hanya pengajuan menunggu atau disetujui yang dapat dibatalkan", true)
 }
 

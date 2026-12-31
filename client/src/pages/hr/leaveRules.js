@@ -148,7 +148,7 @@ export async function approveLeave(id, note) {
   }
 }
 
-// estimateCostByMonth ignores holidays and check-ins, so the server's figure can only be lower.
+// estimateCostByMonth ignores closed days and check-ins, so the server's figure can only be lower.
 export function estimateCostByMonth(start, end, cutoff = 0) {
   const out = {};
   const s = new Date(start + 'T00:00:00'), e = new Date(end + 'T00:00:00');
