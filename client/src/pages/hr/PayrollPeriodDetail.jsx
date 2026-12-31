@@ -227,7 +227,7 @@ export default function PayrollPeriodDetail() {
         const r = XLSX.utils.decode_range(ws['!ref']);
         for (let row = 0; row <= r.e.r; row++) for (const c of cols) {
           const cell = ws[XLSX.utils.encode_cell({ r: row, c })];
-          if (cell && typeof cell.v === 'number') cell.z = '#,##0';
+          if (cell && (typeof cell.v === 'number' || cell.f)) cell.z = '#,##0';
         }
       };
       const boldRow = (ws, rowIdx) => {
@@ -239,6 +239,63 @@ export default function PayrollPeriodDetail() {
       };
 
       const wb = XLSX.utils.book_new();
+
+      // ── Rincian Gaji: every earning and cut per employee, so the transfer
+      // can be checked by hand. Bruto / Potongan / Bersih are Excel formulas
+      // over the visible columns; "Selisih" compares them with the system's
+      // net pay (should be 0 everywhere). Uang makan is paid in cash day by
+      // day: it is listed after the check, for information, and is NOT part of
+      // any salary figure or of the bank transfer.
+      {
+        const head = [
+          'No.', 'Nama', 'Kode', 'Cabang',
+          'Gaji Pokok', 'Tunjangan', 'Bonus', 'Lembur', 'Jatah Libur Tidak Diambil', 'Gaji Bruto',
+          'Kasbon', 'Libur/Alpha', 'Setengah Hari', 'Telat/Pulang Awal', 'Potongan Komponen', 'Total Potongan',
+          'Gaji Bersih (Ditransfer)', 'Gaji Bersih Sistem', 'Selisih',
+          '', 'Uang Makan Tunai (info, tidak termasuk)', 'Tambahan Uang Makan Libur Nasional (info)',
+        ];
+        const first = 5; // first data row (1-based): title, note, blank, header
+        const aoa = [
+          [`Rincian Gaji — ${monthLabel}`],
+          ['Gaji Bruto = Gaji Pokok + Tunjangan + Bonus + Lembur + Jatah Libur. Gaji Bersih = Bruto − Total Potongan. Uang makan dibayar tunai harian dan TIDAK termasuk dalam gaji maupun transfer.'],
+          [],
+          head,
+        ];
+        // A formula cell must carry its value too, or it is dropped on write.
+        const fx = (f, v) => ({ t: 'n', f, v });
+        const totals = Array(22).fill(0);
+        rows.forEach((l, i) => {
+          const r = first + i;
+          const earn = [numVal(l.base_salary), numVal(l.allowance_total), numVal(l.bonus_total),
+            numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount), numVal(l.unused_leave_amount)];
+          const cuts = [numVal(l.kasbon_deduction), numVal(l.unpaid_leave_deduction), numVal(l.half_day_deduction),
+            numVal(l.attendance_cut_deduction), numVal(l.component_deduction_total)];
+          const gross = earn.reduce((a, b) => a + b, 0);
+          const cut = cuts.reduce((a, b) => a + b, 0);
+          const net = gross - cut;
+          const vals = [...earn, gross, ...cuts, cut, net, numVal(l.net_pay), net - numVal(l.net_pay)];
+          vals.forEach((v, j) => { totals[4 + j] += v; });
+          totals[20] += numVal(l.daily_allowance_total);
+          totals[21] += numVal(l.public_holiday_amount);
+          aoa.push([
+            i + 1, l.employee_name, l.employee_code || '', l.branch_name || '',
+            ...earn, fx(`SUM(E${r}:I${r})`, gross),
+            ...cuts, fx(`SUM(K${r}:O${r})`, cut),
+            fx(`J${r}-P${r}`, net), numVal(l.net_pay), fx(`Q${r}-R${r}`, net - numVal(l.net_pay)),
+            '', numVal(l.daily_allowance_total), numVal(l.public_holiday_amount),
+          ]);
+        });
+        const last = first + rows.length - 1;
+        const COLS = 'ABCDEFGHIJKLMNOPQRSTUV';
+        const sumCol = (c) => fx(`SUM(${c}${first}:${c}${last})`, totals[COLS.indexOf(c)]);
+        aoa.push(['', 'TOTAL', '', '', ...'EFGHIJKLMNOPQRS'.split('').map(sumCol), '', sumCol('U'), sumCol('V')]);
+        const ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 10 }, { wch: 16 }, ...Array(15).fill({ wch: 15 }), { wch: 3 }, { wch: 20 }, { wch: 20 }];
+        ws['!merges'] = [{ s: { r: 1, c: 0 }, e: { r: 1, c: 18 } }];
+        applyNum(ws, [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21]);
+        boldRow(ws, 3); boldRow(ws, aoa.length - 1);
+        XLSX.utils.book_append_sheet(wb, ws, 'Rincian Gaji');
+      }
 
       if (groups.BCA.length) {
         const aoa = [
@@ -285,7 +342,7 @@ export default function PayrollPeriodDetail() {
         XLSX.utils.book_append_sheet(wb, ws, 'Bank Lain');
       }
 
-      if (wb.SheetNames.length === 0) { setError('Tidak ada data untuk diekspor.'); return; }
+      if (wb.SheetNames.length <= 1) { setError('Tidak ada data rekening untuk diekspor.'); return; }
       XLSX.writeFile(wb, `payroll-bank-${monthSlug(period.period_month)}.xlsx`);
     } catch {
       setError('Gagal mengekspor file payroll');

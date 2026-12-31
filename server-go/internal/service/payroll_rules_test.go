@@ -81,3 +81,11 @@ func TestSettleKasbonPlan(t *testing.T) {
 		t.Fatalf("exact: %+v", p)
 	}
 }
+
+func TestIsMealAllowanceName(t *testing.T) {
+	for name, want := range map[string]bool{"Uang Makan": true, "uang  makan (SIM)": true, "UangMakan": true, "Insentif": false, "Makan Siang": false} {
+		if got := IsMealAllowanceName(name); got != want {
+			t.Errorf("IsMealAllowanceName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}

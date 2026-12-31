@@ -946,6 +946,117 @@ func (q *Queries) ListLineKasbonNumbers(ctx context.Context, payrollLineID pgtyp
 	return items, nil
 }
 
+const listOpenPayrollLinesForEmployee = `-- name: ListOpenPayrollLinesForEmployee :many
+SELECT l.id, l.payroll_period_id, l.employee_id, l.wage_structure_id, l.base_salary, l.daily_rate, l.overtime_days, l.public_holiday_days, l.overtime_amount, l.public_holiday_amount, l.allowance_total, l.bonus_total, l.component_deduction_total, l.kasbon_deduction, l.unpaid_leave_days, l.unpaid_leave_deduction, l.gross_pay, l.net_pay, l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note, l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount, l.half_day_hours, l.half_day_deduction, l.attendance_cut_minutes, l.attendance_cut_deduction, l.performance_grade, l.grade_pay_percent, l.public_holiday_rate, l.alpha_unpaid_days, l.alpha_deduction, l.probation_days, l.unused_leave_days, l.unused_leave_amount, p.period_month
+FROM payroll_lines l
+JOIN payroll_periods p ON p.id = l.payroll_period_id
+WHERE l.employee_id = $1 AND p.status = 'open'
+`
+
+type ListOpenPayrollLinesForEmployeeRow struct {
+	ID                      pgtype.UUID        `json:"id"`
+	PayrollPeriodID         pgtype.UUID        `json:"payroll_period_id"`
+	EmployeeID              pgtype.UUID        `json:"employee_id"`
+	WageStructureID         pgtype.UUID        `json:"wage_structure_id"`
+	BaseSalary              int64              `json:"base_salary"`
+	DailyRate               int64              `json:"daily_rate"`
+	OvertimeDays            pgtype.Numeric     `json:"overtime_days"`
+	PublicHolidayDays       pgtype.Numeric     `json:"public_holiday_days"`
+	OvertimeAmount          int64              `json:"overtime_amount"`
+	PublicHolidayAmount     int64              `json:"public_holiday_amount"`
+	AllowanceTotal          int64              `json:"allowance_total"`
+	BonusTotal              int64              `json:"bonus_total"`
+	ComponentDeductionTotal int64              `json:"component_deduction_total"`
+	KasbonDeduction         int64              `json:"kasbon_deduction"`
+	UnpaidLeaveDays         int32              `json:"unpaid_leave_days"`
+	UnpaidLeaveDeduction    int64              `json:"unpaid_leave_deduction"`
+	GrossPay                int64              `json:"gross_pay"`
+	NetPay                  int64              `json:"net_pay"`
+	PerformanceScore        pgtype.Int4        `json:"performance_score"`
+	Reviewed                bool               `json:"reviewed"`
+	ReviewedBy              pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt              pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewNote              pgtype.Text        `json:"review_note"`
+	OvertimeHours           pgtype.Numeric     `json:"overtime_hours"`
+	OvertimeHourlyRate      int64              `json:"overtime_hourly_rate"`
+	OvertimeHourlyAmount    int64              `json:"overtime_hourly_amount"`
+	HalfDayHours            pgtype.Numeric     `json:"half_day_hours"`
+	HalfDayDeduction        int64              `json:"half_day_deduction"`
+	AttendanceCutMinutes    int32              `json:"attendance_cut_minutes"`
+	AttendanceCutDeduction  int64              `json:"attendance_cut_deduction"`
+	PerformanceGrade        pgtype.Text        `json:"performance_grade"`
+	GradePayPercent         pgtype.Int4        `json:"grade_pay_percent"`
+	PublicHolidayRate       int64              `json:"public_holiday_rate"`
+	AlphaUnpaidDays         int32              `json:"alpha_unpaid_days"`
+	AlphaDeduction          int64              `json:"alpha_deduction"`
+	ProbationDays           int32              `json:"probation_days"`
+	UnusedLeaveDays         int32              `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
+	PeriodMonth             pgtype.Date        `json:"period_month"`
+}
+
+// The employee's lines in periods not yet closed: the ones a kasbon change
+// must reach (closed lines keep what they deducted).
+func (q *Queries) ListOpenPayrollLinesForEmployee(ctx context.Context, employeeID pgtype.UUID) ([]*ListOpenPayrollLinesForEmployeeRow, error) {
+	rows, err := q.db.Query(ctx, listOpenPayrollLinesForEmployee, employeeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListOpenPayrollLinesForEmployeeRow
+	for rows.Next() {
+		var i ListOpenPayrollLinesForEmployeeRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PayrollPeriodID,
+			&i.EmployeeID,
+			&i.WageStructureID,
+			&i.BaseSalary,
+			&i.DailyRate,
+			&i.OvertimeDays,
+			&i.PublicHolidayDays,
+			&i.OvertimeAmount,
+			&i.PublicHolidayAmount,
+			&i.AllowanceTotal,
+			&i.BonusTotal,
+			&i.ComponentDeductionTotal,
+			&i.KasbonDeduction,
+			&i.UnpaidLeaveDays,
+			&i.UnpaidLeaveDeduction,
+			&i.GrossPay,
+			&i.NetPay,
+			&i.PerformanceScore,
+			&i.Reviewed,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.ReviewNote,
+			&i.OvertimeHours,
+			&i.OvertimeHourlyRate,
+			&i.OvertimeHourlyAmount,
+			&i.HalfDayHours,
+			&i.HalfDayDeduction,
+			&i.AttendanceCutMinutes,
+			&i.AttendanceCutDeduction,
+			&i.PerformanceGrade,
+			&i.GradePayPercent,
+			&i.PublicHolidayRate,
+			&i.AlphaUnpaidDays,
+			&i.AlphaDeduction,
+			&i.ProbationDays,
+			&i.UnusedLeaveDays,
+			&i.UnusedLeaveAmount,
+			&i.PeriodMonth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayrollBranchPostingTotals = `-- name: ListPayrollBranchPostingTotals :many
 SELECT e.branch_id, b.name AS branch_name,
        COALESCE(SUM(l.gross_pay), 0)::bigint         AS total_gross,
@@ -1166,6 +1277,9 @@ SELECT
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
     l.unused_leave_days, l.unused_leave_amount,
+    -- Uang makan paid in cash (information only, never in gross / net).
+    COALESCE((SELECT SUM(c.amount) FROM payroll_line_components c
+              WHERE c.payroll_line_id = l.id AND c.type = 'daily_allowance'), 0)::bigint AS daily_allowance_total,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name
@@ -1228,6 +1342,7 @@ type ListPayrollLinesForPeriodRow struct {
 	ProbationDays           int32              `json:"probation_days"`
 	UnusedLeaveDays         int32              `json:"unused_leave_days"`
 	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
+	DailyAllowanceTotal     int64              `json:"daily_allowance_total"`
 	EmployeeName            string             `json:"employee_name"`
 	EmployeeCode            string             `json:"employee_code"`
 	PositionID              pgtype.UUID        `json:"position_id"`
@@ -1286,6 +1401,7 @@ func (q *Queries) ListPayrollLinesForPeriod(ctx context.Context, arg *ListPayrol
 			&i.ProbationDays,
 			&i.UnusedLeaveDays,
 			&i.UnusedLeaveAmount,
+			&i.DailyAllowanceTotal,
 			&i.EmployeeName,
 			&i.EmployeeCode,
 			&i.PositionID,

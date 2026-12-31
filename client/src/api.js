@@ -537,6 +537,8 @@ export const deleteWageComponent = (id)      => api.delete(`/hr/wage-components/
 export const getEmployeeWage        = (id) => api.get(`/hr/employees/${id}/wage`);
 export const getEmployeeWageHistory = (id) => api.get(`/hr/employees/${id}/wage/history`);
 export const createEmployeeWage     = (id, data) => api.post(`/hr/employees/${id}/wage`, data);
+// The employee's own overtime multiplier: overtime per hour = hourly rate × this.
+export const setEmployeeOvertimeRate = (id, multiplier) => api.put(`/hr/employees/${id}/overtime-rate`, { overtime_multiplier: multiplier });
 
 // Skala grade kinerja: skor bulanan → % dibayar dari komponen yang ikut grade.
 export const getPerformanceGrades  = ()       => api.get('/hr/performance-grades');
@@ -749,6 +751,9 @@ export const updateKasbon    = (id, data) => api.put(`/hr/kasbons/${id}`, data);
 export const approveKasbon   = (id, data) => api.post(`/hr/kasbons/${id}/approve`, data);
 export const rejectKasbon    = (id, note) => api.post(`/hr/kasbons/${id}/reject`, { note });
 export const cancelKasbon    = (id) => api.post(`/hr/kasbons/${id}/cancel`);
+// Manager / superuser: edit or cancel any unsettled kasbon, disbursed ones included.
+export const manageKasbon    = (id, data) => api.put(`/hr/kasbons/${id}/manage`, data);
+export const voidKasbon      = (id, reason) => api.post(`/hr/kasbons/${id}/void`, { reason });
 export const processKasbon   = (id, formData) => api.post(`/hr/kasbons/${id}/process`, formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 
 // For the kasbon detail page: a kasbon's own employee kasbon history is fetched via

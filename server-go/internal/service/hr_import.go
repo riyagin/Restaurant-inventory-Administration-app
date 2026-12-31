@@ -618,6 +618,10 @@ func ConfirmHRImport(ctx context.Context, qtx *db.Queries, preview *HRImportPrev
 			if err != nil {
 				return nil, fmt.Errorf("baris %d: gagal membuat karyawan %s: %w", row.RowNumber, row.FullName, err)
 			}
+			// A new hire starts on the default overtime multiplier.
+			if err := qtx.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{ID: empID}); err != nil {
+				return nil, fmt.Errorf("baris %d: gagal menyimpan pengali lembur %s: %w", row.RowNumber, row.FullName, err)
+			}
 			res.EmployeesCreated++
 		}
 

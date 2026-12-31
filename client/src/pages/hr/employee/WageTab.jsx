@@ -1,6 +1,5 @@
 import { useEffect, useState, Fragment } from 'react';
-import { Link } from 'react-router-dom';
-import { getEmployeeWage, getEmployeeWageHistory, createEmployeeWage, getWageComponents, getPositionWageTemplate } from '../../../api';
+import { getEmployeeWage, getEmployeeWageHistory, createEmployeeWage, getWageComponents, getPositionWageTemplate, setEmployeeOvertimeRate } from '../../../api';
 import CurrencyInput from '../../../components/CurrencyInput';
 import { todayWIB } from '../../../time';
 import { fmtIDR } from '../../../format';
@@ -72,15 +71,70 @@ function ComponentRows({ components }) {
 const fmtX = (v) => `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}×`;
 const fmtHours = (v) => Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
 
+const OT_MIN = 1;
+const OT_MAX = 5;
+
+// The employee's own overtime multiplier, edited in place. Saved through
+// PUT …/overtime-rate; payroll lines generated or reviewed afterwards use it.
+function OvertimeMultiplierEditor({ employeeId, multiplier, editable, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const start = () => { setValue(String(multiplier ?? '')); setError(''); setEditing(true); };
+  const num = Number(String(value).replace(',', '.'));
+  const valid = value !== '' && Number.isFinite(num) && num >= OT_MIN && num <= OT_MAX;
+
+  const save = async () => {
+    if (!valid) { setError(`Pengali harus antara ${OT_MIN} dan ${OT_MAX}`); return; }
+    setSaving(true);
+    setError('');
+    try {
+      const { data } = await setEmployeeOvertimeRate(employeeId, num);
+      setEditing(false);
+      onSaved?.(data.overtime_multiplier);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Gagal menyimpan pengali lembur');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!editing) {
+    return (
+      <span style={{ fontSize: '0.85rem', fontWeight: 400, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        Pengali <strong>{multiplier != null ? fmtX(multiplier) : '-'}</strong>
+        {editable && <button type="button" className="btn btn-secondary btn-sm" onClick={start}>Ubah</button>}
+      </span>
+    );
+  }
+  return (
+    <span style={{ fontSize: '0.85rem', fontWeight: 400, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+      <input
+        type="number" step="0.05" min={OT_MIN} max={OT_MAX} value={value} autoFocus
+        aria-label="Pengali lembur"
+        onChange={e => setValue(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') setEditing(false); }}
+        style={{ width: 80 }}
+      />
+      <span>×</span>
+      <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={saving || !valid}>{saving ? 'Menyimpan…' : 'Simpan'}</button>
+      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)} disabled={saving}>Batal</button>
+      {error && <span style={{ color: '#c0392b', width: '100%' }}>{error}</span>}
+    </span>
+  );
+}
+
 // The employee's overtime rate as payroll prices it today (GET …/wage → overtime,
-// built from the same helpers as payroll generation).
-function OvertimeFormula({ ot }) {
+// built from the same helpers as payroll generation, with the employee's own multiplier).
+function OvertimeFormula({ ot, employeeId, editable, onSaved }) {
   const row = { display: 'grid', gridTemplateColumns: '150px 1fr auto', gap: '0.75rem', padding: '3px 0', alignItems: 'baseline' };
   return (
     <div style={{ marginTop: '0.75rem', padding: '0.75rem 1rem', background: '#fff8ef', border: '1px solid #f4dfc2', borderRadius: 8 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, marginBottom: 6 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontWeight: 600, marginBottom: 6 }}>
         <span>Lembur</span>
-        <Link to="/hr/overtime-settings" style={{ fontSize: '0.78rem', fontWeight: 400 }}>Pengali {fmtX(ot.multiplier)} · ubah</Link>
+        <OvertimeMultiplierEditor employeeId={employeeId} multiplier={ot.multiplier} editable={editable} onSaved={onSaved} />
       </div>
       <div style={{ fontSize: '0.85rem' }}>
         <div style={row}>
@@ -105,12 +159,13 @@ function OvertimeFormula({ ot }) {
       <div style={{ fontSize: '0.75rem', color: '#667', marginTop: 6 }}>
         Dibayar lewat penggajian: jam lembur × tarif per jam × pengali (dari pengajuan lembur yang disetujui), ditambah
         hari lembur × tarif harian × pengali (diisi saat review). Dibulatkan sekali pada total baris gaji.
+        Pengali ini khusus karyawan ini; perubahan berlaku untuk baris gaji yang dibuat atau di-review setelah disimpan.
       </div>
     </div>
   );
 }
 
-export function WageTab({ employeeId, editable, isContract, positionId, positionName }) {
+export function WageTab({ employeeId, editable, isContract, positionId, positionName, overtimeMultiplier, onOvertimeChange }) {
   const [current, setCurrent] = useState(null);
   const [history, setHistory] = useState([]);
   const [catalog, setCatalog] = useState([]);
@@ -229,7 +284,18 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
           {editable && <button onClick={openForm} className="btn btn-primary btn-sm">Ubah Struktur Gaji</button>}
         </div>
         {!current ? (
-          <div style={{ color: '#999', padding: '1rem 0' }}>Belum ada struktur gaji untuk karyawan ini.</div>
+          <>
+            <div style={{ color: '#999', padding: '1rem 0' }}>Belum ada struktur gaji untuk karyawan ini.</div>
+            <div style={{ padding: '0.75rem 1rem', background: '#fff8ef', border: '1px solid #f4dfc2', borderRadius: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontWeight: 600 }}>
+                <span>Lembur</span>
+                <OvertimeMultiplierEditor employeeId={employeeId} multiplier={overtimeMultiplier} editable={editable} onSaved={onOvertimeChange} />
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#667', marginTop: 4 }}>
+                Lembur per jam = tarif per jam (gaji pokok ÷ 26 ÷ jam kerja cabang) × pengali. Nominal tampil setelah struktur gaji diisi.
+              </div>
+            </div>
+          </>
         ) : (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.5rem 1.5rem', marginBottom: '1rem' }}>
@@ -269,7 +335,12 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
                 <strong>THR (Tunjangan Hari Raya):</strong> Karyawan kontrak (PKWT) tidak menerima THR.
               </div>
             )}
-            {current.overtime && <OvertimeFormula ot={current.overtime} />}
+            {current.overtime && (
+              <OvertimeFormula
+                ot={current.overtime} employeeId={employeeId} editable={editable}
+                onSaved={(m) => { onOvertimeChange?.(m); load(); }}
+              />
+            )}
           </>
         )}
       </div>

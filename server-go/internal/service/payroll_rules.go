@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -353,3 +354,10 @@ func SettleKasbonForLine(ctx context.Context, qtx *db.Queries, employeeID, lineI
 	}
 	return nil
 }
+
+// mealAllowanceName matches a uang makan component (same pattern as migration 104).
+var mealAllowanceName = regexp.MustCompile(`(?i)uang\s*makan`)
+
+// IsMealAllowanceName reports whether a wage component name is uang makan,
+// which must be a daily_allowance: paid in cash, never part of gross / net.
+func IsMealAllowanceName(name string) bool { return mealAllowanceName.MatchString(name) }

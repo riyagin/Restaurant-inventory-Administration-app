@@ -134,6 +134,7 @@ SELECT
     e.bank_name, e.bank_account_number, e.bank_account_holder,
     e.photo_path, e.user_id, e.status,
     e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date, e.probation_end_date,
+    e.overtime_multiplier,
     e.created_at, e.updated_at,
     (e.face_embedding IS NOT NULL)::bool AS has_face, e.face_enrolled_at
 FROM employees e
@@ -144,37 +145,38 @@ WHERE e.id = $1
 `
 
 type GetEmployeeByIDRow struct {
-	ID                pgtype.UUID        `json:"id"`
-	EmployeeCode      string             `json:"employee_code"`
-	FullName          string             `json:"full_name"`
-	Dob               pgtype.Date        `json:"dob"`
-	JoinDate          pgtype.Date        `json:"join_date"`
-	PositionID        pgtype.UUID        `json:"position_id"`
-	PositionName      string             `json:"position_name"`
-	BranchID          pgtype.UUID        `json:"branch_id"`
-	BranchName        string             `json:"branch_name"`
-	DivisionID        pgtype.UUID        `json:"division_id"`
-	DivisionName      pgtype.Text        `json:"division_name"`
-	IsDeliveryStaff   bool               `json:"is_delivery_staff"`
-	Phone             pgtype.Text        `json:"phone"`
-	Email             pgtype.Text        `json:"email"`
-	Address           pgtype.Text        `json:"address"`
-	NationalID        pgtype.Text        `json:"national_id"`
-	BankName          pgtype.Text        `json:"bank_name"`
-	BankAccountNumber pgtype.Text        `json:"bank_account_number"`
-	BankAccountHolder pgtype.Text        `json:"bank_account_holder"`
-	PhotoPath         pgtype.Text        `json:"photo_path"`
-	UserID            pgtype.UUID        `json:"user_id"`
-	Status            string             `json:"status"`
-	EmploymentType    string             `json:"employment_type"`
-	ContractEndDate   pgtype.Date        `json:"contract_end_date"`
-	PermanentSince    pgtype.Date        `json:"permanent_since"`
-	ResignDate        pgtype.Date        `json:"resign_date"`
-	ProbationEndDate  pgtype.Date        `json:"probation_end_date"`
-	CreatedAt         pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
-	HasFace           bool               `json:"has_face"`
-	FaceEnrolledAt    pgtype.Timestamptz `json:"face_enrolled_at"`
+	ID                 pgtype.UUID        `json:"id"`
+	EmployeeCode       string             `json:"employee_code"`
+	FullName           string             `json:"full_name"`
+	Dob                pgtype.Date        `json:"dob"`
+	JoinDate           pgtype.Date        `json:"join_date"`
+	PositionID         pgtype.UUID        `json:"position_id"`
+	PositionName       string             `json:"position_name"`
+	BranchID           pgtype.UUID        `json:"branch_id"`
+	BranchName         string             `json:"branch_name"`
+	DivisionID         pgtype.UUID        `json:"division_id"`
+	DivisionName       pgtype.Text        `json:"division_name"`
+	IsDeliveryStaff    bool               `json:"is_delivery_staff"`
+	Phone              pgtype.Text        `json:"phone"`
+	Email              pgtype.Text        `json:"email"`
+	Address            pgtype.Text        `json:"address"`
+	NationalID         pgtype.Text        `json:"national_id"`
+	BankName           pgtype.Text        `json:"bank_name"`
+	BankAccountNumber  pgtype.Text        `json:"bank_account_number"`
+	BankAccountHolder  pgtype.Text        `json:"bank_account_holder"`
+	PhotoPath          pgtype.Text        `json:"photo_path"`
+	UserID             pgtype.UUID        `json:"user_id"`
+	Status             string             `json:"status"`
+	EmploymentType     string             `json:"employment_type"`
+	ContractEndDate    pgtype.Date        `json:"contract_end_date"`
+	PermanentSince     pgtype.Date        `json:"permanent_since"`
+	ResignDate         pgtype.Date        `json:"resign_date"`
+	ProbationEndDate   pgtype.Date        `json:"probation_end_date"`
+	OvertimeMultiplier pgtype.Numeric     `json:"overtime_multiplier"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	HasFace            bool               `json:"has_face"`
+	FaceEnrolledAt     pgtype.Timestamptz `json:"face_enrolled_at"`
 }
 
 func (q *Queries) GetEmployeeByID(ctx context.Context, id pgtype.UUID) (*GetEmployeeByIDRow, error) {
@@ -208,12 +210,24 @@ func (q *Queries) GetEmployeeByID(ctx context.Context, id pgtype.UUID) (*GetEmpl
 		&i.PermanentSince,
 		&i.ResignDate,
 		&i.ProbationEndDate,
+		&i.OvertimeMultiplier,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.HasFace,
 		&i.FaceEnrolledAt,
 	)
 	return &i, err
+}
+
+const getEmployeeOvertimeMultiplier = `-- name: GetEmployeeOvertimeMultiplier :one
+SELECT overtime_multiplier FROM employees WHERE id = $1
+`
+
+func (q *Queries) GetEmployeeOvertimeMultiplier(ctx context.Context, id pgtype.UUID) (pgtype.Numeric, error) {
+	row := q.db.QueryRow(ctx, getEmployeeOvertimeMultiplier, id)
+	var overtime_multiplier pgtype.Numeric
+	err := row.Scan(&overtime_multiplier)
+	return overtime_multiplier, err
 }
 
 const getEmployeePhotoPath = `-- name: GetEmployeePhotoPath :one
@@ -387,6 +401,28 @@ func (q *Queries) SetEmployeeDivision(ctx context.Context, arg *SetEmployeeDivis
 	return err
 }
 
+const setEmployeeOvertimeMultiplier = `-- name: SetEmployeeOvertimeMultiplier :exec
+UPDATE employees e SET
+    overtime_multiplier = COALESCE(
+        $1::numeric,
+        (SELECT ps.overtime_multiplier FROM payroll_settings ps WHERE ps.id = 1),
+        2.5),
+    updated_at = now()
+WHERE e.id = $2
+`
+
+type SetEmployeeOvertimeMultiplierParams struct {
+	Multiplier pgtype.Numeric `json:"multiplier"`
+	ID         pgtype.UUID    `json:"id"`
+}
+
+// The employee's overtime multiplier (hourly rate × this). NULL takes the
+// default for new employees (payroll_settings.overtime_multiplier).
+func (q *Queries) SetEmployeeOvertimeMultiplier(ctx context.Context, arg *SetEmployeeOvertimeMultiplierParams) error {
+	_, err := q.db.Exec(ctx, setEmployeeOvertimeMultiplier, arg.Multiplier, arg.ID)
+	return err
+}
+
 const transitionEmployeeToPermanent = `-- name: TransitionEmployeeToPermanent :exec
 UPDATE employees
 SET employment_type = 'permanent',
@@ -407,7 +443,7 @@ func (q *Queries) TransitionEmployeeToPermanent(ctx context.Context, arg *Transi
 }
 
 const updateEmployee = `-- name: UpdateEmployee :one
-UPDATE employees SET
+UPDATE employees e SET
     employee_code = $1,
     full_name = $2,
     dob = $3,

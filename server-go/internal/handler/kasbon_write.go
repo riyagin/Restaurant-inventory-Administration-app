@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -176,45 +178,8 @@ func (h *KasbonHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fundID, err := parseUUID(strings.TrimSpace(body.FundSourceAccountID))
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "sumber dana tidak valid")
-		return
-	}
-	if body.Amount <= 0 {
-		respondError(w, http.StatusBadRequest, "jumlah kasbon harus lebih dari 0")
-		return
-	}
-	body.Details = strings.TrimSpace(body.Details)
-	if body.Details == "" {
-		respondError(w, http.StatusBadRequest, "keterangan kasbon wajib diisi")
-		return
-	}
-	body.SendingMethod = strings.TrimSpace(body.SendingMethod)
-	if body.SendingMethod == "" {
-		respondError(w, http.StatusBadRequest, "metode pengiriman wajib diisi")
-		return
-	}
-	resolutionMonth, err := parseMonth(body.ResolutionMonth)
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "bulan penyelesaian tidak valid")
-		return
-	}
-
-	// Validate window/split against the original request date.
-	requestDate := existing.RequestDate.Time
-	if err := service.ValidateResolutionWindow(requestDate, resolutionMonth); err != nil {
-		respondError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	installments, err := buildInstallments(body.Amount, requestDate, resolutionMonth, body.Installments)
-	if err != nil {
-		respondError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if _, err := h.queries.GetAccountByID(ctx, pgtype.UUID{Bytes: fundID, Valid: true}); err != nil {
-		respondError(w, http.StatusBadRequest, "akun sumber dana tidak ditemukan")
+	fundID, resolutionMonth, installments, ok := h.validateKasbonEdit(w, r, existing, &body)
+	if !ok {
 		return
 	}
 
@@ -270,4 +235,53 @@ func (h *KasbonHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respondJSON(w, http.StatusOK, updated)
+}
+
+// validateKasbonEdit checks an edit body of a not-yet-disbursed kasbon (pending
+// or approved) against its request date; it writes the error response itself.
+func (h *KasbonHandler) validateKasbonEdit(w http.ResponseWriter, r *http.Request, existing *db.Kasbon, body *kasbonBody) (uuid.UUID, time.Time, []service.InstallmentInput, bool) {
+	ctx := r.Context()
+	fundID, err := parseUUID(strings.TrimSpace(body.FundSourceAccountID))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "sumber dana tidak valid")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+	if body.Amount <= 0 {
+		respondError(w, http.StatusBadRequest, "jumlah kasbon harus lebih dari 0")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+	body.Details = strings.TrimSpace(body.Details)
+	if body.Details == "" {
+		respondError(w, http.StatusBadRequest, "keterangan kasbon wajib diisi")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+	body.SendingMethod = strings.TrimSpace(body.SendingMethod)
+	if body.SendingMethod == "" {
+		respondError(w, http.StatusBadRequest, "metode pengiriman wajib diisi")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+	resolutionMonth, err := parseMonth(body.ResolutionMonth)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "bulan penyelesaian tidak valid")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+
+	// Validate window/split against the original request date.
+	requestDate := existing.RequestDate.Time
+	if err := service.ValidateResolutionWindow(requestDate, resolutionMonth); err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+	installments, err := buildInstallments(body.Amount, requestDate, resolutionMonth, body.Installments)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+
+	if _, err := h.queries.GetAccountByID(ctx, pgtype.UUID{Bytes: fundID, Valid: true}); err != nil {
+		respondError(w, http.StatusBadRequest, "akun sumber dana tidak ditemukan")
+		return uuid.UUID{}, time.Time{}, nil, false
+	}
+
+	return fundID, resolutionMonth, installments, true
 }

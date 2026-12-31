@@ -164,6 +164,9 @@ func (h *PayrollHandler) GetLineReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mult, err := service.LoadMultipliers(ctx, h.queries)
+	if err == nil {
+		mult, err = mult.ForEmployee(ctx, h.queries, line.EmployeeID)
+	}
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal mengambil pengaturan lembur")
 		return
@@ -581,6 +584,9 @@ func (h *PayrollHandler) ReviewAll(w http.ResponseWriter, r *http.Request) {
 func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod, empID pgtype.UUID) error {
 	mult, err := service.LoadMultipliers(ctx, qtx)
 	if err != nil {
+		return err
+	}
+	if mult, err = mult.ForEmployee(ctx, qtx, empID); err != nil {
 		return err
 	}
 	start := period.StartDate.Time

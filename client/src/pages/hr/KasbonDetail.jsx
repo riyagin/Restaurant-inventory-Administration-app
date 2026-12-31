@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getKasbon, uploadUrl } from '../../api';
+import { canApprove } from '../../roles';
+import KasbonManageModal from './KasbonManageModal';
 
 import { fmtDateTime } from '../../time';
 import { fmtIDR } from '../../format';
@@ -53,7 +55,9 @@ export default function KasbonDetail() {
   const navigate = useNavigate();
   const [k, setK] = useState(null);
   const [error, setError] = useState('');
+  const [manage, setManage] = useState(null); // 'edit' | 'cancel'
 
+  const load = () => getKasbon(id).then(r => setK(r.data)).catch(() => setError('Kasbon tidak ditemukan'));
   useEffect(() => {
     getKasbon(id).then(r => setK(r.data)).catch(() => setError('Kasbon tidak ditemukan'));
   }, [id]);
@@ -62,12 +66,18 @@ export default function KasbonDetail() {
   if (!k) return <div style={{ color: '#999', padding: '2rem' }}>Memuat…</div>;
 
   const installments = k.installments || [];
+  // Edit / cancel of any unsettled kasbon (disbursed included) is manager / superuser only.
+  const canManage = canApprove() && ['pending', 'approved', 'processed'].includes(k.status);
 
   return (
     <>
       <div className="page-header">
         <h1>Kasbon {k.kasbon_number}</h1>
-        <button onClick={() => navigate('/hr/kasbon')} className="btn btn-secondary">Kembali</button>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {canManage && <button onClick={() => setManage('edit')} className="btn btn-primary">Ubah</button>}
+          {canManage && <button onClick={() => setManage('cancel')} className="btn btn-secondary" style={{ color: '#c5221f' }}>Batalkan</button>}
+          <button onClick={() => navigate('/hr/kasbon')} className="btn btn-secondary">Kembali</button>
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: '1rem', alignItems: 'start' }}>
@@ -145,6 +155,10 @@ export default function KasbonDetail() {
           )}
         </div>
       </div>
+      {manage && (
+        <KasbonManageModal kasbon={k} mode={manage} onClose={() => setManage(null)}
+          onSaved={() => { setManage(null); load(); }} />
+      )}
     </>
   );
 }

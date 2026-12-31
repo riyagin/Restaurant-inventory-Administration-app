@@ -81,7 +81,51 @@ export function calcAmounts(line, mult, overtimeDays, overtimeHours, holidayDays
   // Allowance days not taken, paid at base / 26 (service.UnusedLeavePay).
   const unusedLeaveAmt = Number(line.unused_leave_amount || 0);
   const gross = Number(line.base_salary) + allowTotal + bonusTotal + overtimeAmt + overtimeHourlyAmt + unusedLeaveAmt;
-  const deductions = Number(line.component_deduction_total) + Number(line.kasbon_deduction) + Number(line.unpaid_leave_deduction) + Number(line.half_day_deduction || 0) + Number(line.attendance_cut_deduction || 0);
+  const deductionItems = deductionBreakdown(line, components);
+  const deductions = deductionItems.reduce((s, d) => s + d.amount, 0);
   const net = gross - deductions;
-  return { overtimeAmt, overtimeHourlyAmt, holidayAmt, unusedLeaveAmt, allowTotal, bonusTotal, gross, deductions, net, dailyPaidTotal };
+  return { overtimeAmt, overtimeHourlyAmt, holidayAmt, unusedLeaveAmt, allowTotal, bonusTotal, gross, deductions, deductionItems, net, dailyPaidTotal };
+}
+
+// Where a line's Total Potongan comes from, one entry per source, zeros left
+// out. Sums to exactly component_deduction_total + kasbon + unpaid leave (Alpha
+// included) + half day + late/early — the figure net pay subtracts. `kind`
+// matches payroll_line_adjustments.kind where a cut can be overridden.
+export function deductionBreakdown(line, components = []) {
+  if (!line) return [];
+  const fmtNum = (n) => Number(n || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+  const items = [];
+  const push = (key, label, amount, detail, kind) => {
+    if (Number(amount) > 0) items.push({ key, label, amount: Number(amount), detail, kind });
+  };
+
+  push('kasbon', 'Cicilan Kasbon', line.kasbon_deduction, '', 'kasbon');
+
+  // unpaid_leave_deduction carries the Alpha share (service.GenerateLines folds it in).
+  const unpaidAll = numVal(line.unpaid_leave_deduction);
+  const alphaAmt = Math.min(numVal(line.alpha_deduction), unpaidAll);
+  const alphaDays = numVal(line.alpha_unpaid_days);
+  const leaveDays = Math.max(numVal(line.unpaid_leave_days) - alphaDays, 0);
+  push('unpaid_leave', 'Libur tanpa gaji / sakit tanpa surat', unpaidAll - alphaAmt,
+    leaveDays > 0 ? `${fmtNum(leaveDays)} hari` : '', 'unpaid_leave');
+  push('alpha', 'Alpha (melebihi jatah libur)', alphaAmt,
+    alphaDays > 0 ? `${fmtNum(alphaDays)} hari` : '', 'unpaid_leave');
+
+  push('half_day', 'Setengah hari', line.half_day_deduction,
+    numVal(line.half_day_hours) > 0 ? `${fmtNum(line.half_day_hours)} jam` : '', 'half_day');
+  push('attendance_cut', 'Telat / pulang awal', line.attendance_cut_deduction,
+    numVal(line.attendance_cut_minutes) > 0 ? `${fmtNum(line.attendance_cut_minutes)} menit` : '', 'attendance_cut');
+
+  // Deduction components by name when the snapshots add up to the line's total
+  // (they always should); otherwise one row for the total, so the list still
+  // sums to what net pay subtracts.
+  const compTotal = numVal(line.component_deduction_total);
+  const comps = components.filter((x) => x.type === 'deduction' && (Number(x.amount) || 0) > 0);
+  const named = comps.reduce((s, c) => s + (Number(c.amount) || 0), 0);
+  if (named === compTotal) {
+    for (const c of comps) push(`comp-${c.id}`, c.name, c.amount, 'komponen gaji');
+  } else {
+    push('comp', 'Potongan komponen gaji', compTotal, '');
+  }
+  return items;
 }

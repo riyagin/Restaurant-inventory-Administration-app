@@ -211,6 +211,16 @@ func (q *Queries) DeleteKasbonInstallments(ctx context.Context, kasbonID pgtype.
 	return err
 }
 
+const deletePendingKasbonInstallments = `-- name: DeletePendingKasbonInstallments :exec
+DELETE FROM kasbon_installments WHERE kasbon_id = $1 AND status = 'pending'
+`
+
+// Drops a kasbon's unpaid installments; deducted ones are history and stay.
+func (q *Queries) DeletePendingKasbonInstallments(ctx context.Context, kasbonID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deletePendingKasbonInstallments, kasbonID)
+	return err
+}
+
 const getKasbonByID = `-- name: GetKasbonByID :one
 SELECT id, kasbon_number, employee_id, amount, details, sending_method, fund_source_account_id, request_date, resolution_month, status, approved_by, approved_at, approval_note, processed_by, processed_at, evidence_photo_path, created_by, created_at, score_at_request, approval_track FROM kasbons
 WHERE id = $1
@@ -288,6 +298,32 @@ func (q *Queries) GetMaxKasbonSeqForYear(ctx context.Context, dollar_1 string) (
 	var max_seq int32
 	err := row.Scan(&max_seq)
 	return max_seq, err
+}
+
+const listDeductedInstallmentMonths = `-- name: ListDeductedInstallmentMonths :many
+SELECT due_month FROM kasbon_installments
+WHERE kasbon_id = $1 AND status = 'deducted'
+ORDER BY due_month
+`
+
+func (q *Queries) ListDeductedInstallmentMonths(ctx context.Context, kasbonID pgtype.UUID) ([]pgtype.Date, error) {
+	rows, err := q.db.Query(ctx, listDeductedInstallmentMonths, kasbonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Date
+	for rows.Next() {
+		var due_month pgtype.Date
+		if err := rows.Scan(&due_month); err != nil {
+			return nil, err
+		}
+		items = append(items, due_month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listFuturePendingInstallmentsForEmployee = `-- name: ListFuturePendingInstallmentsForEmployee :many
@@ -720,6 +756,25 @@ WHERE id = $1
 func (q *Queries) SetKasbonResolved(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, setKasbonResolved, id)
 	return err
+}
+
+const sumKasbonInstallmentsByStatus = `-- name: SumKasbonInstallmentsByStatus :one
+SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'deducted'), 0)::bigint AS deducted,
+       COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0)::bigint  AS pending
+FROM kasbon_installments
+WHERE kasbon_id = $1
+`
+
+type SumKasbonInstallmentsByStatusRow struct {
+	Deducted int64 `json:"deducted"`
+	Pending  int64 `json:"pending"`
+}
+
+func (q *Queries) SumKasbonInstallmentsByStatus(ctx context.Context, kasbonID pgtype.UUID) (*SumKasbonInstallmentsByStatusRow, error) {
+	row := q.db.QueryRow(ctx, sumKasbonInstallmentsByStatus, kasbonID)
+	var i SumKasbonInstallmentsByStatusRow
+	err := row.Scan(&i.Deducted, &i.Pending)
+	return &i, err
 }
 
 const sumOutstandingInstallmentsForEmployee = `-- name: SumOutstandingInstallmentsForEmployee :one

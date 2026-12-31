@@ -139,3 +139,77 @@ func TestSettleKasbonForLine(t *testing.T) {
 		t.Fatalf("kasbon status = %q (%v), want resolved", status, err)
 	}
 }
+
+func TestManageProcessedKasbon(t *testing.T) {
+	pool := testutil.OpenDB(t)
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	q := db.New(tx)
+	if _, err := q.GetSystemAccountByNumber(ctx, pgtype.Int4{Int32: service.PiutangKaryawanAccountNumber, Valid: true}); err != nil {
+		t.Skipf("no Piutang Karyawan account: %v", err)
+	}
+	dec := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	line := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+
+	// 900k over three months; December is repaid by payroll.
+	emp, kid := kasbonFixture(t, ctx, tx, dec, 300_000, 300_000, 300_000)
+	if err := service.SettleKasbonForLine(ctx, q, emp, line, dec, 300_000); err != nil {
+		t.Fatal(err)
+	}
+	k, err := q.GetKasbonByID(ctx, pgtype.UUID{Bytes: kid, Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Below what was repaid: refused.
+	if _, err := service.EditProcessedKasbon(ctx, q, k, service.KasbonEdit{
+		Amount: 200_000, Details: "x", SendingMethod: "Tunai", FundSourceAccountID: k.FundSourceAccountID,
+		Reason: "uji", Today: today,
+	}); err == nil {
+		t.Fatal("expected refusal below the repaid amount")
+	}
+
+	// Raise to 1.1M: the 800k still owed becomes one February installment.
+	feb := dec.AddDate(0, 2, 0)
+	upd, err := service.EditProcessedKasbon(ctx, q, k, service.KasbonEdit{
+		Amount: 1_100_000, Details: "koreksi", SendingMethod: "Tunai", FundSourceAccountID: k.FundSourceAccountID,
+		Installments: []service.InstallmentInput{{DueMonth: feb, Amount: 800_000}}, Reason: "salah input", Today: today,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []instRow{{"2026-12", 300_000, "deducted"}, {"2027-02", 800_000, "pending"}}
+	if got := installments(t, ctx, tx, kid); !sameRows(got, want) || upd.Amount != 1_100_000 {
+		t.Fatalf("edit: got %+v amount %d", got, upd.Amount)
+	}
+	var corr int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(jl.amount), 0) FROM journal_lines jl
+		JOIN journal_entries je ON je.id = jl.entry_id
+		WHERE je.source_type = 'kasbon' AND je.source_id = $1 AND jl.account_id = $2`,
+		kid, k.FundSourceAccountID).Scan(&corr); err != nil {
+		t.Fatalf("journal: %v", err)
+	}
+	if corr != -200_000 {
+		t.Fatalf("fund source correction = %d, want -200000", corr)
+	}
+
+	// Cancel: the 800k still owed returns to the fund source.
+	k, _ = q.GetKasbonByID(ctx, pgtype.UUID{Bytes: kid, Valid: true})
+	c, returned, err := service.CancelProcessedKasbon(ctx, q, k, "batal", pgtype.UUID{}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Status != "cancelled" || returned != 800_000 {
+		t.Fatalf("cancel: status %s returned %d", c.Status, returned)
+	}
+	want = []instRow{{"2026-12", 300_000, "deducted"}}
+	if got := installments(t, ctx, tx, kid); !sameRows(got, want) {
+		t.Fatalf("cancel installments: %+v", got)
+	}
+}

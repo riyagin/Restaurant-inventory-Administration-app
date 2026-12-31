@@ -112,6 +112,9 @@ SELECT
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
     l.unused_leave_days, l.unused_leave_amount,
+    -- Uang makan paid in cash (information only, never in gross / net).
+    COALESCE((SELECT SUM(c.amount) FROM payroll_line_components c
+              WHERE c.payroll_line_id = l.id AND c.type = 'daily_allowance'), 0)::bigint AS daily_allowance_total,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name
@@ -454,3 +457,11 @@ WHERE payroll_line_id = sqlc.arg(payroll_line_id) AND kind = sqlc.arg(kind);
 -- name: DeletePayrollLineAdjustment :exec
 DELETE FROM payroll_line_adjustments
 WHERE payroll_line_id = sqlc.arg(payroll_line_id) AND kind = sqlc.arg(kind);
+
+-- name: ListOpenPayrollLinesForEmployee :many
+-- The employee's lines in periods not yet closed: the ones a kasbon change
+-- must reach (closed lines keep what they deducted).
+SELECT l.*, p.period_month
+FROM payroll_lines l
+JOIN payroll_periods p ON p.id = l.payroll_period_id
+WHERE l.employee_id = $1 AND p.status = 'open';

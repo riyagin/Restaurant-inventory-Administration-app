@@ -306,6 +306,10 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 		if err != nil {
 			return nil, err
 		}
+		empMult, err := mult.ForEmployee(ctx, qtx, l.EmployeeID)
+		if err != nil {
+			return nil, err
+		}
 		calc := CalcLine(CalcLineInput{
 			BaseSalary:              l.BaseSalary,
 			DailyRate:               l.DailyRate,
@@ -314,7 +318,7 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			OvertimeHourlyRate:      l.OvertimeHourlyRate,
 			PublicHolidayDays:       numericToFloat(l.PublicHolidayDays),
 			PublicHolidayRate:       l.PublicHolidayRate,
-			OvertimeMultiplier:      mult.Overtime,
+			OvertimeMultiplier:      empMult.Overtime,
 			HolidayMultiplier:       mult.Holiday,
 			AllowanceTotal:          g.AllowanceTotal,
 			BonusTotal:              g.BonusTotal,

@@ -404,6 +404,7 @@ type Employee struct {
 	DivisionID           pgtype.UUID        `json:"division_id"`
 	IsDeliveryStaff      bool               `json:"is_delivery_staff"`
 	ProbationEndDate     pgtype.Date        `json:"probation_end_date"`
+	OvertimeMultiplier   pgtype.Numeric     `json:"overtime_multiplier"`
 }
 
 type EmployeeDocument struct {

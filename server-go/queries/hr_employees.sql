@@ -41,6 +41,7 @@ SELECT
     e.bank_name, e.bank_account_number, e.bank_account_holder,
     e.photo_path, e.user_id, e.status,
     e.employment_type, e.contract_end_date, e.permanent_since, e.resign_date, e.probation_end_date,
+    e.overtime_multiplier,
     e.created_at, e.updated_at,
     (e.face_embedding IS NOT NULL)::bool AS has_face, e.face_enrolled_at
 FROM employees e
@@ -102,7 +103,7 @@ VALUES (
 RETURNING id;
 
 -- name: UpdateEmployee :one
-UPDATE employees SET
+UPDATE employees e SET
     employee_code = $1,
     full_name = $2,
     dob = $3,
@@ -133,6 +134,20 @@ RETURNING id;
 -- planning (a day's shift assignment may override it). Unrelated to the job
 -- position, which drives the wage structure.
 UPDATE employees SET division_id = $2, updated_at = now() WHERE id = $1;
+
+-- name: SetEmployeeOvertimeMultiplier :exec
+-- The employee's overtime multiplier (hourly rate × this). NULL takes the
+-- default for new employees (payroll_settings.overtime_multiplier).
+UPDATE employees e SET
+    overtime_multiplier = COALESCE(
+        sqlc.narg(multiplier)::numeric,
+        (SELECT ps.overtime_multiplier FROM payroll_settings ps WHERE ps.id = 1),
+        2.5),
+    updated_at = now()
+WHERE e.id = sqlc.arg(id);
+
+-- name: GetEmployeeOvertimeMultiplier :one
+SELECT overtime_multiplier FROM employees WHERE id = $1;
 
 -- name: UpdateEmployeePhotoPath :exec
 UPDATE employees SET photo_path = $1, updated_at = now() WHERE id = $2;

@@ -62,6 +62,22 @@ type employeeBody struct {
 	ContractEndDate   string `json:"contract_end_date"`
 	// DivisionID: omitted leaves it unchanged; null/"" clears it.
 	DivisionID *string `json:"division_id"`
+	// OvertimeMultiplier: the employee's own (hourly rate × this). Omitted on
+	// create takes the default (payroll_settings); omitted on update leaves it.
+	OvertimeMultiplier *float64 `json:"overtime_multiplier"`
+}
+
+// overtimeMultiplierParam validates an optional multiplier from the body;
+// nil stays nil (the query then takes the default).
+func overtimeMultiplierParam(v *float64) (pgtype.Numeric, error) {
+	if v == nil {
+		return pgtype.Numeric{}, nil
+	}
+	m, err := validOvertimeMultiplier(*v)
+	if err != nil {
+		return pgtype.Numeric{}, err
+	}
+	return service.NumericFromFloat(m), nil
 }
 
 type employeeListRow struct {
@@ -364,6 +380,12 @@ func (h *HREmployeesHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	otMult, err := overtimeMultiplierParam(body.OvertimeMultiplier)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	ctx := r.Context()
 	divisionID, err := resolveEmployeeDivision(ctx, h.pool, body.DivisionID, branchID)
 	if err != nil {
@@ -422,6 +444,10 @@ func (h *HREmployeesHandler) Create(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusInternalServerError, "gagal menyimpan divisi karyawan")
 			return
 		}
+	}
+	if err := qtx.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{ID: newID, Multiplier: otMult}); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan pengali lembur")
+		return
 	}
 
 	_ = service.LogActivity(ctx, qtx, service.LogParams{
@@ -513,6 +539,12 @@ func (h *HREmployeesHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	otMult, err := overtimeMultiplierParam(body.OvertimeMultiplier)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
 	ctx := r.Context()
 	var divisionID pgtype.UUID
 	if body.DivisionID != nil {
@@ -567,6 +599,12 @@ func (h *HREmployeesHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if body.DivisionID != nil {
 		if err := qtx.SetEmployeeDivision(ctx, &db.SetEmployeeDivisionParams{ID: pgID, DivisionID: divisionID}); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal menyimpan divisi karyawan")
+			return
+		}
+	}
+	if otMult.Valid {
+		if err := qtx.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{ID: pgID, Multiplier: otMult}); err != nil {
+			respondError(w, http.StatusInternalServerError, "gagal menyimpan pengali lembur")
 			return
 		}
 	}

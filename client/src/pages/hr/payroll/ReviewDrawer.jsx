@@ -80,6 +80,8 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
   const bonusComps = components.filter((c) => c.type === 'bonus');
   const allowanceComps = components.filter((c) => c.type === 'allowance');
   const dailyComps = components.filter((c) => c.type === 'daily_allowance');
+  const deductionItems = live?.deductionItems ?? [];
+  const adjustedKinds = new Set((data?.adjustments || []).map((a) => a.kind));
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.35)', display: 'flex', justifyContent: 'flex-end', zIndex: 100 }} onClick={onClose}>
@@ -290,7 +292,22 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                 <span>Gaji Bruto</span>
                 <strong>{fmtIDR(live ? live.gross : line.gross_pay)}</strong>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, color: '#c5221f', fontSize: 13 }}>
+              {deductionItems.length > 0 && (
+                <div style={{ fontSize: 12, color: '#889', margin: '6px 0 4px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  {deductionItems.map((d) => (
+                    <div key={d.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                      <span>
+                        {d.label}{d.detail && ` (${d.detail})`}
+                        {d.kind && adjustedKinds.has(d.kind) && (
+                          <span style={{ marginLeft: 6, fontSize: 10, color: '#a06800', background: '#fff8e1', border: '1px solid #f9a825', borderRadius: 8, padding: '0 5px' }}>disesuaikan</span>
+                        )}
+                      </span>
+                      <span style={{ color: '#c5221f', whiteSpace: 'nowrap' }}>−{fmtIDR(d.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, color: '#c5221f', fontSize: 13, borderTop: deductionItems.length > 0 ? '1px solid #e0e3ea' : 'none', paddingTop: deductionItems.length > 0 ? 4 : 0 }}>
                 <span>Total Potongan</span>
                 <span>−{fmtIDR(live ? live.deductions : numVal(line.gross_pay) - numVal(line.net_pay))}</span>
               </div>

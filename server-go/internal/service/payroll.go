@@ -307,6 +307,24 @@ func LoadMultipliers(ctx context.Context, qtx *db.Queries) (PayrollMultipliers, 
 	}, nil
 }
 
+// ForEmployee returns the multipliers with the overtime one replaced by the
+// employee's own (employees.overtime_multiplier, migration 105). The holiday
+// multiplier stays global. Overtime is priced per employee; payroll_settings'
+// overtime multiplier is only the default a new employee starts with.
+func (m PayrollMultipliers) ForEmployee(ctx context.Context, qtx *db.Queries, employeeID pgtype.UUID) (PayrollMultipliers, error) {
+	v, err := qtx.GetEmployeeOvertimeMultiplier(ctx, employeeID)
+	if err != nil {
+		if isNoRows(err) {
+			return m, nil
+		}
+		return m, err
+	}
+	if f := numericToF(v); f > 0 {
+		m.Overtime = f
+	}
+	return m, nil
+}
+
 // GenerateLinesResult reports employees that were skipped (no open wage structure).
 type GenerateLinesResult struct {
 	Created      int      `json:"created"`
@@ -380,6 +398,10 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			continue
 		}
 		sched := getSched(emp.BranchID)
+		empMult, err := mult.ForEmployee(ctx, qtx, emp.ID)
+		if err != nil {
+			return nil, err
+		}
 		// Every day added or cut is base / 26 (service/payroll_rules.go).
 		dailyRate := DailyRateFromBase(ws.BaseSalary)
 		hourlyRate := HourlyRateFromDaily(dailyRate, sched)
@@ -528,7 +550,7 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			OvertimeHourlyRate:      hourlyRate,
 			PublicHolidayDays:       float64(holidayCount),
 			PublicHolidayRate:       holidayRate,
-			OvertimeMultiplier:      mult.Overtime,
+			OvertimeMultiplier:      empMult.Overtime,
 			HolidayMultiplier:       mult.Holiday,
 			AllowanceTotal:          allowanceTotal,
 			BonusTotal:              bonusTotal,
@@ -646,6 +668,9 @@ type ReviewLineInput struct {
 func ReviewLine(ctx context.Context, qtx *db.Queries, line *db.PayrollLine, in ReviewLineInput) (*db.PayrollLine, error) {
 	mult, err := LoadMultipliers(ctx, qtx)
 	if err != nil {
+		return nil, err
+	}
+	if mult, err = mult.ForEmployee(ctx, qtx, line.EmployeeID); err != nil {
 		return nil, err
 	}
 	holidayRate, err := qtx.GetPayrollLineHolidayRate(ctx, line.ID)

@@ -227,7 +227,8 @@ export default function EmployeeDetail() {
         </div>
       )}
 
-      {tab === 'gaji' && <WageTab employeeId={id} editable={editable} isContract={emp.employment_type === 'contract'} positionId={emp.position_id} positionName={emp.position_name} />}
+      {tab === 'gaji' && <WageTab employeeId={id} editable={editable} isContract={emp.employment_type === 'contract'} positionId={emp.position_id} positionName={emp.position_name}
+        overtimeMultiplier={emp.overtime_multiplier} onOvertimeChange={(m) => setEmp(e => ({ ...e, overtime_multiplier: m }))} />}
       {tab === 'absensi' && <AttendanceTab employeeId={id} employee={emp} />}
       {tab === 'riwayat' && <HistoryTab employeeId={id} />}
       {tab === 'kasbon' && <KasbonTab employeeId={id} />}

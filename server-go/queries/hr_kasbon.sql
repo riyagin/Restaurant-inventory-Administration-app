@@ -177,3 +177,18 @@ UPDATE kasbon_installments SET amount = sqlc.arg(amount) WHERE id = sqlc.arg(id)
 
 -- name: DeleteKasbonInstallment :exec
 DELETE FROM kasbon_installments WHERE id = $1;
+
+-- name: DeletePendingKasbonInstallments :exec
+-- Drops a kasbon's unpaid installments; deducted ones are history and stay.
+DELETE FROM kasbon_installments WHERE kasbon_id = $1 AND status = 'pending';
+
+-- name: ListDeductedInstallmentMonths :many
+SELECT due_month FROM kasbon_installments
+WHERE kasbon_id = $1 AND status = 'deducted'
+ORDER BY due_month;
+
+-- name: SumKasbonInstallmentsByStatus :one
+SELECT COALESCE(SUM(amount) FILTER (WHERE status = 'deducted'), 0)::bigint AS deducted,
+       COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0)::bigint  AS pending
+FROM kasbon_installments
+WHERE kasbon_id = $1;

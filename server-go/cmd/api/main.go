@@ -641,6 +641,8 @@ func main() {
 			r.Get("/api/hr/employees/{id}/wage", hrWagesHandler.GetCurrentWage)
 			r.Get("/api/hr/employees/{id}/wage/history", hrWagesHandler.GetWageHistory)
 			r.Post("/api/hr/employees/{id}/wage", hrWagesHandler.CreateWageVersion)
+			// The employee's own overtime multiplier (hourly rate × this).
+			r.Put("/api/hr/employees/{id}/overtime-rate", hrWagesHandler.SetEmployeeOvertime)
 			// Grade scale: monthly score → % paid of grade-linked components
 			r.Get("/api/hr/performance-grades", hrWagesHandler.ListGrades)
 			r.Put("/api/hr/performance-grades", hrWagesHandler.SaveGrades)
@@ -871,6 +873,9 @@ func main() {
 			r.Use(appmiddleware.RequireManager)
 			r.Post("/api/hr/kasbons/{id}/approve", kasbonHandler.Approve)
 			r.Post("/api/hr/kasbons/{id}/reject", kasbonHandler.Reject)
+			// Edit / cancel any not-yet-settled kasbon, disbursed ones included.
+			r.Put("/api/hr/kasbons/{id}/manage", kasbonHandler.Manage)
+			r.Post("/api/hr/kasbons/{id}/void", kasbonHandler.Void)
 		})
 
 		// Merged, paginated, searchable list of leave / overtime / permit / shift

@@ -116,6 +116,10 @@ func (h *HRWagesHandler) CreateComponent(w http.ResponseWriter, r *http.Request)
 		respondError(w, http.StatusBadRequest, "tipe komponen harus allowance, bonus, deduction, daily_allowance, atau welfare_fund")
 		return
 	}
+	if service.IsMealAllowanceName(body.Name) && body.Type != service.ComponentTypeDailyAllowance {
+		respondError(w, http.StatusBadRequest, "uang makan dibayar tunai harian — tipe komponen harus daily_allowance (Dibayar Harian), bukan bagian dari gaji")
+		return
+	}
 	calcMethod, ok := resolveCalcMethod(body.CalcMethod)
 	if !ok {
 		respondError(w, http.StatusBadRequest, "metode perhitungan harus fixed atau per_present_day")
@@ -185,6 +189,10 @@ func (h *HRWagesHandler) UpdateComponent(w http.ResponseWriter, r *http.Request)
 	}
 	if !validComponentType(body.Type) {
 		respondError(w, http.StatusBadRequest, "tipe komponen harus allowance, bonus, deduction, daily_allowance, atau welfare_fund")
+		return
+	}
+	if service.IsMealAllowanceName(body.Name) && body.Type != service.ComponentTypeDailyAllowance {
+		respondError(w, http.StatusBadRequest, "uang makan dibayar tunai harian — tipe komponen harus daily_allowance (Dibayar Harian), bukan bagian dari gaji")
 		return
 	}
 	calcMethod, ok := resolveCalcMethod(body.CalcMethod)

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   createEmployee, updateEmployee, getBranches, getPositions, createPosition,
-  getEmployeeDocuments, uploadEmployeeDocument, deleteEmployeeDocument,
+  getEmployeeDocuments, uploadEmployeeDocument, deleteEmployeeDocument, getPayrollSettings,
 } from '../../api';
 import Icon from '../../components/Icon';
 
@@ -35,7 +35,15 @@ const emptyEmp = {
   position_id: '', branch_id: '', join_date: today(),
   employment_type: 'permanent', contract_end_date: '', status: 'active',
   bank_name: '', bank_account_number: '', bank_account_holder: '',
+  // Overtime per hour = hourly rate (base ÷ 26 ÷ branch hours) × this. Prefilled
+  // from the default for new employees (Pengaturan Lembur).
+  overtime_multiplier: '2.5',
 };
+
+const OT_MIN = 1;
+const OT_MAX = 5;
+const parseMultiplier = (v) => Number(String(v).replace(',', '.'));
+const fmtX = (v) => `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}×`;
 
 const MAX_UPLOAD_MB = 25;
 
@@ -87,6 +95,12 @@ export default function OnboardingWizard() {
   useEffect(() => {
     getBranches().then((r) => setBranches(r.data)).catch(() => {});
     getPositions().then((r) => setPositions(r.data)).catch(() => {});
+    getPayrollSettings()
+      .then((r) => {
+        const m = r.data?.overtime_multiplier;
+        if (m) setEmp((s) => ({ ...s, overtime_multiplier: String(m) }));
+      })
+      .catch(() => {});
   }, []);
 
   // The error banner sits above a long panel; on a short viewport a validation
@@ -119,6 +133,9 @@ export default function OnboardingWizard() {
       if (!emp.join_date) return 'Tanggal bergabung wajib diisi.';
       if (emp.employment_type === 'contract' && !emp.contract_end_date)
         return 'Tanggal berakhir kontrak wajib diisi untuk karyawan kontrak.';
+      const m = parseMultiplier(emp.overtime_multiplier);
+      if (emp.overtime_multiplier === '' || !Number.isFinite(m) || m < OT_MIN || m > OT_MAX)
+        return `Pengali lembur harus antara ${OT_MIN} dan ${OT_MAX}.`;
     }
     return '';
   };
@@ -130,12 +147,13 @@ export default function OnboardingWizard() {
   const saveEmployee = async () => {
     setSaving(true);
     setError('');
+    const payload = { ...emp, overtime_multiplier: parseMultiplier(emp.overtime_multiplier) };
     try {
       if (empId) {
-        await updateEmployee(empId, emp);
+        await updateEmployee(empId, payload);
         return empId;
       }
-      const r = await createEmployee(emp);
+      const r = await createEmployee(payload);
       setEmpId(r.data.id);
       // Pick up server-assigned fields, notably the generated employee code.
       setEmp((s) => ({ ...s, employee_code: r.data.employee_code || s.employee_code }));
@@ -331,6 +349,19 @@ export default function OnboardingWizard() {
                 <option value="inactive">Nonaktif</option>
               </select>
             </Field>
+            <Field
+              label="Tarif Lembur per Jam"
+              hint={`Tarif per jam (gaji pokok ÷ 26 ÷ jam kerja cabang) × pengali. Antara ${OT_MIN} dan ${OT_MAX}; dapat diubah nanti di tab Gaji karyawan.`}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <span style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>Tarif per jam ×</span>
+                <input
+                  type="number" step="0.05" min={OT_MIN} max={OT_MAX}
+                  value={emp.overtime_multiplier} onChange={set('overtime_multiplier')}
+                  aria-label="Pengali lembur" style={{ width: 90 }}
+                />
+              </div>
+            </Field>
           </div>
         )}
 
@@ -409,6 +440,7 @@ export default function OnboardingWizard() {
               <Summary label="Cabang" value={brName} />
               <Summary label="Tipe" value={emp.employment_type === 'contract' ? 'Kontrak (PKWT)' : emp.employment_type === 'probation' ? 'Masa Percobaan (1 bulan)' : 'Tetap (PKWTT)'} />
               <Summary label="Tgl. Bergabung" value={emp.join_date} />
+              <Summary label="Lembur per Jam" value={`Tarif per jam × ${fmtX(parseMultiplier(emp.overtime_multiplier))}`} />
               <Summary label="Dokumen" value={`${docs.length} berkas`} />
             </dl>
           </div>

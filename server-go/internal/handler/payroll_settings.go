@@ -2,21 +2,28 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strconv"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"inventory-app/server-go/internal/db"
 	"inventory-app/server-go/internal/middleware"
 	"inventory-app/server-go/internal/service"
 )
 
-// Overtime multiplier (payroll_settings.overtime_multiplier, migration 012) and
-// the per-employee overtime rate shown under the wage structure. The rate is
-// built from the same helpers payroll generation uses (service.HourlyRateFromDaily
-// over the branch schedule, service.LoadMultipliers), so the employee page shows
-// what a payroll line generated today would carry.
+// Overtime multipliers. Each employee has their own (employees.overtime_multiplier,
+// migration 105): overtime pay = hourly rate × that multiplier. The one in
+// payroll_settings (migration 012) is only the default a new employee starts
+// with (onboarding prefill, HR import). The rate shown under the wage
+// structure is built from the same helpers payroll generation uses
+// (service.HourlyRateFromDaily over the branch schedule, ForEmployee), so the
+// employee page shows what a payroll line generated today would carry.
 
 // Bounds for the multiplier. NUMERIC(4,2) allows up to 99.99; anything outside
 // this range is a typo, not a policy.
@@ -53,11 +60,9 @@ func (h *HRWagesHandler) SavePayrollSettings(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusBadRequest, "format permintaan tidak valid")
 		return
 	}
-	// Two decimals, as the column stores them.
-	v := math.Round(b.OvertimeMultiplier*100) / 100
-	if v < minOvertimeMultiplier || v > maxOvertimeMultiplier {
-		respondError(w, http.StatusBadRequest,
-			fmt.Sprintf("pengali lembur harus antara %.1f dan %.1f", minOvertimeMultiplier, maxOvertimeMultiplier))
+	v, err := validOvertimeMultiplier(b.OvertimeMultiplier)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -76,7 +81,7 @@ func (h *HRWagesHandler) SavePayrollSettings(w http.ResponseWriter, r *http.Requ
 		Username:    middleware.UsernameFromCtx(ctx),
 		Action:      "UPDATE",
 		EntityType:  "payroll_settings",
-		Description: fmt.Sprintf("Mengubah pengali lembur: %s× → %s×", fmtMultiplier(before.Overtime), fmtMultiplier(v)),
+		Description: fmt.Sprintf("Mengubah pengali lembur default karyawan baru: %s× → %s×", fmtMultiplier(before.Overtime), fmtMultiplier(v)),
 	})
 	respondJSON(w, http.StatusOK, payrollSettingsView{OvertimeMultiplier: v})
 }
@@ -112,6 +117,9 @@ func (h *HRWagesHandler) overtimeForStructure(ctx context.Context, emp *db.GetEm
 		sched = service.ScheduleFromRow(row)
 	}
 	mult, err := service.LoadMultipliers(ctx, h.queries)
+	if err == nil {
+		mult, err = mult.ForEmployee(ctx, h.queries, emp.ID)
+	}
 	if err != nil {
 		return nil
 	}
@@ -132,6 +140,69 @@ func (h *HRWagesHandler) overtimeForStructure(ctx context.Context, emp *db.GetEm
 		}
 	}
 	return p
+}
+
+// validOvertimeMultiplier rounds to the column's two decimals and checks the
+// range shared by the default and every employee's own multiplier.
+func validOvertimeMultiplier(v float64) (float64, error) {
+	v = math.Round(v*100) / 100
+	if v < minOvertimeMultiplier || v > maxOvertimeMultiplier {
+		return 0, fmt.Errorf("pengali lembur harus antara %.1f dan %.1f", minOvertimeMultiplier, maxOvertimeMultiplier)
+	}
+	return v, nil
+}
+
+type employeeOvertimeBody struct {
+	OvertimeMultiplier float64 `json:"overtime_multiplier"`
+}
+
+// SetEmployeeOvertime — PUT /api/hr/employees/{id}/overtime-rate
+//
+// The employee's own overtime multiplier (hourly rate × this). Payroll lines
+// generated or reviewed afterwards use it; closed periods keep what they paid.
+func (h *HRWagesHandler) SetEmployeeOvertime(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "ID tidak valid")
+		return
+	}
+	var b employeeOvertimeBody
+	if err := parseBody(r, &b); err != nil {
+		respondError(w, http.StatusBadRequest, "format permintaan tidak valid")
+		return
+	}
+	v, err := validOvertimeMultiplier(b.OvertimeMultiplier)
+	if err != nil {
+		respondError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx := r.Context()
+	empID := pgtype.UUID{Bytes: id, Valid: true}
+	emp, err := h.queries.GetEmployeeByID(ctx, empID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusNotFound, "karyawan tidak ditemukan")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "gagal mengambil data karyawan")
+		return
+	}
+	if err := h.queries.SetEmployeeOvertimeMultiplier(ctx, &db.SetEmployeeOvertimeMultiplierParams{
+		Multiplier: service.NumericFromFloat(v), ID: empID,
+	}); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan pengali lembur")
+		return
+	}
+	before, _ := emp.OvertimeMultiplier.Float64Value()
+	_ = service.LogActivity(ctx, h.queries, service.LogParams{
+		UserID:      middleware.UserIDFromCtx(ctx),
+		Username:    middleware.UsernameFromCtx(ctx),
+		Action:      "UPDATE",
+		EntityType:  "hr_employee",
+		EntityID:    id,
+		Description: fmt.Sprintf("Mengubah pengali lembur %s (%s): %s× → %s×", emp.FullName, emp.EmployeeCode, fmtMultiplier(before.Float64), fmtMultiplier(v)),
+	})
+	respondJSON(w, http.StatusOK, employeeOvertimeBody{OvertimeMultiplier: v})
 }
 
 func clockHHMM(minutes int) string {

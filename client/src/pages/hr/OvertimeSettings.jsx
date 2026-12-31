@@ -3,7 +3,9 @@ import { getPayrollSettings, savePayrollSettings } from '../../api';
 import { canApprove, isAdminRole } from '../../roles';
 import { fmtIDR } from '../../format';
 
-// Pengaturan Lembur — the one overtime multiplier payroll uses. The example
+// Pengaturan Lembur — the default overtime multiplier a new employee starts
+// with (onboarding prefill, HR import). Each employee's own multiplier is
+// edited on their Gaji tab and is what payroll uses. The example
 // mirrors CalcLine (service/payroll.go): hourly = hours × hourly rate × multiplier,
 // daily = days × daily rate × multiplier, rounded once on the line total.
 
@@ -41,7 +43,7 @@ export default function OvertimeSettings() {
       const { data } = await savePayrollSettings({ overtime_multiplier: num });
       setSaved(data.overtime_multiplier);
       setValue(String(data.overtime_multiplier));
-      setNotice('Pengali lembur disimpan.');
+      setNotice('Pengali default disimpan. Berlaku untuk karyawan baru.');
     } catch (err) {
       setError(err.response?.data?.error || 'Gagal menyimpan pengaturan lembur');
     } finally {
@@ -59,8 +61,9 @@ export default function OvertimeSettings() {
     <div style={{ maxWidth: 760 }}>
       <h1 style={{ marginBottom: 4 }}>Pengaturan Lembur</h1>
       <p style={{ color: '#667', marginTop: 0 }}>
-        Pengali yang dipakai penggajian untuk membayar lembur yang sudah disetujui. Rumus per karyawan tampil di tab Gaji
-        pada halaman karyawan.
+        Pengali default untuk karyawan baru (onboarding dan impor). Setiap karyawan punya pengali lembur sendiri yang
+        dipakai penggajian — ubah per karyawan di tab Gaji pada halaman karyawan. Mengubah default di sini tidak
+        mengubah pengali karyawan yang sudah ada.
       </p>
 
       {loading ? (
@@ -71,7 +74,7 @@ export default function OvertimeSettings() {
             {error && <div className="error-msg" style={{ marginBottom: '1rem' }}>{error}</div>}
             {notice && <div style={{ background: '#e6f4ea', color: '#1e7e34', padding: '0.6rem 0.8rem', borderRadius: 8, marginBottom: '1rem' }}>{notice}</div>}
             <div className="form-group" style={{ maxWidth: 260 }}>
-              <label>Pengali Lembur</label>
+              <label>Pengali Lembur Default</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <input
                   type="number" step="0.05" min={MIN} max={MAX}
@@ -109,7 +112,7 @@ export default function OvertimeSettings() {
             </div>
             <p style={{ fontSize: '0.8rem', color: '#8a93a6', marginBottom: 0 }}>
               Jam lembur diambil dari pengajuan lembur yang disetujui dalam periode gaji; hari lembur diisi saat review.
-              Perubahan pengali berlaku untuk baris gaji yang dibuat atau di-review setelah disimpan — regenerasi periode yang masih terbuka bila perlu.
+              Perubahan pengali karyawan berlaku untuk baris gaji yang dibuat atau di-review setelah disimpan — regenerasi periode yang masih terbuka bila perlu.
             </p>
           </div>
         </>
