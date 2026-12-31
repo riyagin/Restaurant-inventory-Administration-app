@@ -327,43 +327,53 @@ func (h *AttendanceHandler) ReleaseLeave(w http.ResponseWriter, r *http.Request)
 	}
 
 	ctx := r.Context()
-	day := rec.Date.Time
-	dayStr := day.Format("2006-01-02")
-	today := service.TodayWIB()
-	emp, err := h.queries.GetEmployeeByID(ctx, rec.EmployeeID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data karyawan")
-		return
-	}
-	lr, err := coveringLeave(ctx, h.queries, rec)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data libur")
-		return
-	}
-	if lr != nil && lr.Status != "approved" {
-		lr = nil // a pending request never made the day leave
-	}
-
 	tx, err := h.pool.Begin(ctx)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
 		return
 	}
 	defer tx.Rollback(ctx)
-	qtx := h.queries.WithTx(tx)
+	result, herr := releaseLeaveRecord(ctx, h.queries.WithTx(tx), rec, body.Note, "")
+	if herr != nil {
+		respondError(w, herr.status, herr.message)
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan koreksi")
+		return
+	}
+	respondJSON(w, http.StatusOK, result)
+}
+
+// releaseLeaveRecord gives one leave day back as a work day (Libur → Masuk
+// kerja) inside the caller's transaction and logs it. logTag, when set, is
+// appended to the activity description (e.g. the bulk path's marker).
+func releaseLeaveRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord, note, logTag string) (*service.ReleaseDayResult, *handlerError) {
+	day := rec.Date.Time
+	dayStr := day.Format("2006-01-02")
+	today := service.TodayWIB()
+	emp, err := qtx.GetEmployeeByID(ctx, rec.EmployeeID)
+	if err != nil {
+		return nil, &handlerError{http.StatusInternalServerError, "gagal mengambil data karyawan"}
+	}
+	lr, err := coveringLeave(ctx, qtx, rec)
+	if err != nil {
+		return nil, &handlerError{http.StatusInternalServerError, "gagal mengambil data libur"}
+	}
+	if lr != nil && lr.Status != "approved" {
+		lr = nil // a pending request never made the day leave
+	}
 
 	desc := fmt.Sprintf("Koreksi kehadiran %s %s: Libur → Masuk kerja", emp.FullName, dayStr)
 	var result *service.ReleaseDayResult
 	if lr != nil {
 		leaveType, err := qtx.GetLeaveTypeByID(ctx, lr.LeaveTypeID)
 		if err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal mengambil jenis libur")
-			return
+			return nil, &handlerError{http.StatusInternalServerError, "gagal mengambil jenis libur"}
 		}
 		result, err = service.ReleaseLeaveDay(ctx, qtx, lr, leaveType, day, today)
 		if err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal mengembalikan hari libur")
-			return
+			return nil, &handlerError{http.StatusInternalServerError, "gagal mengembalikan hari libur"}
 		}
 		desc += fmt.Sprintf(" (%s %s s/d %s", leaveType.Name,
 			lr.StartDate.Time.Format("2006-01-02"), lr.EndDate.Time.Format("2006-01-02"))
@@ -385,12 +395,10 @@ func (h *AttendanceHandler) ReleaseLeave(w http.ResponseWriter, r *http.Request)
 		// A leave status with no approved request behind it (set by hand in
 		// the past): just rebuild the day from its punches.
 		if _, err := qtx.ReleaseLeaveAttendance(ctx, &db.ReleaseLeaveAttendanceParams{EmployeeID: rec.EmployeeID, Date: rec.Date}); err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal mengembalikan hari libur")
-			return
+			return nil, &handlerError{http.StatusInternalServerError, "gagal mengembalikan hari libur"}
 		}
 		if err := service.RecomputeDay(ctx, qtx, rec.EmployeeID, day); err != nil {
-			respondError(w, http.StatusInternalServerError, "gagal menghitung ulang kehadiran")
-			return
+			return nil, &handlerError{http.StatusInternalServerError, "gagal menghitung ulang kehadiran"}
 		}
 		result = &service.ReleaseDayResult{Outcome: "no_request"}
 		desc += " (tanpa pengajuan libur)"
@@ -403,8 +411,7 @@ func (h *AttendanceHandler) ReleaseLeave(w http.ResponseWriter, r *http.Request)
 	if err == nil {
 		result.DayStatus = updated.Status
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		respondError(w, http.StatusInternalServerError, "gagal mengambil data kehadiran")
-		return
+		return nil, &handlerError{http.StatusInternalServerError, "gagal mengambil data kehadiran"}
 	}
 	if result.DayStatus == "absent" {
 		desc += " — tanpa absen, tercatat Alpa"
@@ -412,7 +419,7 @@ func (h *AttendanceHandler) ReleaseLeave(w http.ResponseWriter, r *http.Request)
 	if day.Before(today) {
 		desc += " — MUNDUR TANGGAL"
 	}
-	desc += ": " + body.Note
+	desc += ": " + note + logTag
 
 	_ = service.LogActivity(ctx, qtx, service.LogParams{
 		UserID:      middleware.UserIDFromCtx(ctx),
@@ -422,11 +429,94 @@ func (h *AttendanceHandler) ReleaseLeave(w http.ResponseWriter, r *http.Request)
 		EntityID:    rec.ID.Bytes,
 		Description: desc,
 	})
-	if err := tx.Commit(ctx); err != nil {
-		respondError(w, http.StatusInternalServerError, "gagal menyimpan koreksi")
+	return result, nil
+}
+
+// ReleaseLeavePunches — POST /api/hr/attendance/release-leave-punches
+// {record_ids, note}: the "Absen saat Libur" list's bulk action. Every listed
+// day is an approved leave day the employee punched on; each one is given back
+// as a work day exactly as the single Libur → Masuk kerja correction does, in
+// its own transaction, so one failure does not undo the others. A day that is
+// no longer leave, or carries no punch, is skipped (the bulk path only ever
+// turns days the employee demonstrably came in into work days).
+func (h *AttendanceHandler) ReleaseLeavePunches(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RecordIDs []string `json:"record_ids"`
+		Note      string   `json:"note"`
+	}
+	if err := parseBody(r, &body); err != nil {
+		respondError(w, http.StatusBadRequest, "format permintaan tidak valid")
 		return
 	}
-	respondJSON(w, http.StatusOK, result)
+	body.Note = strings.TrimSpace(body.Note)
+	if body.Note == "" {
+		respondError(w, http.StatusBadRequest, "catatan koreksi wajib diisi")
+		return
+	}
+	if len(body.RecordIDs) == 0 || len(body.RecordIDs) > 200 {
+		respondError(w, http.StatusBadRequest, "pilih 1–200 hari")
+		return
+	}
+
+	type itemResult struct {
+		RecordID  string `json:"record_id"`
+		OK        bool   `json:"ok"`
+		Outcome   string `json:"outcome,omitempty"`
+		DayStatus string `json:"day_status,omitempty"`
+		Error     string `json:"error,omitempty"`
+	}
+	ctx := r.Context()
+	branch, scoped := scopedBranch(r)
+	results := make([]itemResult, 0, len(body.RecordIDs))
+	released := 0
+	for _, raw := range body.RecordIDs {
+		res := itemResult{RecordID: raw}
+		herr := func() *handlerError {
+			id, err := parseUUID(raw)
+			if err != nil {
+				return &handlerError{http.StatusBadRequest, "ID tidak valid"}
+			}
+			tx, err := h.pool.Begin(ctx)
+			if err != nil {
+				return &handlerError{http.StatusInternalServerError, "gagal memulai transaksi"}
+			}
+			defer tx.Rollback(ctx)
+			qtx := h.queries.WithTx(tx)
+			rec, err := qtx.GetAttendanceRecordByID(ctx, pgtype.UUID{Bytes: id, Valid: true})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return &handlerError{http.StatusNotFound, "data kehadiran tidak ditemukan"}
+				}
+				return &handlerError{http.StatusInternalServerError, "gagal mengambil data kehadiran"}
+			}
+			if scoped {
+				emp, err := qtx.GetEmployeeByID(ctx, rec.EmployeeID)
+				if err != nil || emp.BranchID != branch {
+					return &handlerError{http.StatusForbidden, "karyawan ini bukan dari cabang Anda"}
+				}
+			}
+			if rec.Status != "leave" || !rec.IsLeavePunch {
+				return &handlerError{http.StatusConflict, "hari ini bukan lagi libur dengan absen"}
+			}
+			out, herr := releaseLeaveRecord(ctx, qtx, rec, body.Note, " — massal dari Absen saat Libur")
+			if herr != nil {
+				return herr
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return &handlerError{http.StatusInternalServerError, "gagal menyimpan koreksi"}
+			}
+			res.Outcome, res.DayStatus = out.Outcome, out.DayStatus
+			return nil
+		}()
+		if herr != nil {
+			res.Error = herr.message
+		} else {
+			res.OK = true
+			released++
+		}
+		results = append(results, res)
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"released": released, "results": results})
 }
 
 // isLeaveStatusFlip reports whether a raw status edit would move a day into or

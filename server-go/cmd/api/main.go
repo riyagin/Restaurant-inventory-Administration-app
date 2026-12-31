@@ -696,6 +696,7 @@ func main() {
 			r.Get("/api/hr/attendance/{id}/leave", attendanceHandler.LeaveCorrectionInfo)
 			r.Post("/api/hr/attendance/{id}/to-leave", attendanceHandler.MarkAsLeave)
 			r.Post("/api/hr/attendance/{id}/release-leave", attendanceHandler.ReleaseLeave)
+			r.Post("/api/hr/attendance/release-leave-punches", attendanceHandler.ReleaseLeavePunches)
 			// Ubah Status Kehadiran (attendance dashboard → Riwayat): an employee's
 			// recent days, and a status change — applied at once for the superuser,
 			// otherwise a request for Persetujuan.
