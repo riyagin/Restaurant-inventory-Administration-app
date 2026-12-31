@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getEvaluationAdjustments, applyEvaluationAdjustments,
-  createAttendancePermission, setAttendanceReviewed,
+  createAttendancePermission, setAttendanceReviewed, releaseLeavePunches,
 } from '../../api';
 import { fmtTime, monthWIB } from '../../time';
 import { canApprove } from '../../roles';
@@ -140,6 +140,94 @@ function ReviewDays({ data, onChanged }) {
                     ) : (
                       <span style={{ fontSize: '0.78rem', color: '#888' }}>Menunggu manajer</span>
                     )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}
+
+// Punches on an approved leave day. The day stays leave (paid from the
+// allowance, not judged late/early) until someone confirms the employee really
+// worked: "Jadikan Masuk Kerja" gives the day back exactly like Koreksi
+// Kehadiran's Libur → Masuk kerja — allowance refunded, day rebuilt from its
+// punches — so the unused-allowance payout counts it. Payroll lines already
+// generated catch up with "Perbarui Potongan" on the payroll period page.
+function LeavePunches({ data, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState('');
+  const rows = data.leave_punches;
+
+  const release = async (list) => {
+    const who = list.length === 1 ? `${list[0].full_name} (${fmtDay(list[0].date)})` : `${list.length} hari`;
+    const note = window.prompt(`Jadikan ${who} masuk kerja?\nJatah libur hari itu dikembalikan. Catatan koreksi:`, 'Karyawan tetap masuk kerja di hari libur');
+    if (!note || !note.trim()) return;
+    setBusy(true); setErr(''); setDone('');
+    try {
+      const failed = [];
+      let released = 0;
+      for (let i = 0; i < list.length; i += 50) {
+        const r = await releaseLeavePunches({ record_ids: list.slice(i, i + 50).map((p) => p.record_id), note: note.trim() });
+        released += r.data.released;
+        for (const it of r.data.results) if (!it.ok) {
+          const p = list.find((x) => x.record_id === it.record_id);
+          failed.push(`${p ? `${p.full_name} ${fmtDay(p.date)}` : it.record_id}: ${it.error}`);
+        }
+      }
+      setDone(`${released} hari dijadikan masuk kerja. Tekan "Perbarui Potongan" di periode penggajian agar slip gaji ikut berubah.`);
+      if (failed.length) setErr(`Gagal: ${failed.join('; ')}`);
+      onChanged();
+    } catch (e) {
+      setErr(e.response?.data?.error || 'Gagal menjadikan masuk kerja.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', margin: '0 0 0.5rem' }}>
+        <h2 style={{ fontSize: '1.05rem', margin: 0 }}>Absen saat Libur</h2>
+        {rows.length > 0 && (
+          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => release(rows)}>
+            {busy ? 'Memproses…' : `Jadikan Semua Masuk Kerja (${rows.length})`}
+          </button>
+        )}
+      </div>
+      <div className="card" style={{ overflowX: 'auto' }}>
+        <p style={{ margin: '0 0 0.6rem', color: '#555', fontSize: '0.84rem' }}>
+          Karyawan absen di hari libur yang sudah disetujui. Selama statusnya tetap <strong>libur</strong>, hari itu
+          memakai jatah libur dan <strong>tidak dihitung sebagai hari kerja di slip gaji</strong>. Jika karyawan memang
+          bekerja, pilih <strong>Jadikan Masuk Kerja</strong>: jatah liburnya dikembalikan dan hari itu dihitung dari
+          jam absennya. Setelah itu tekan <em>Perbarui Potongan</em> di periode penggajian.
+        </p>
+        {done && <div style={{ background: '#e8f5e9', color: '#1b5e20', padding: '0.4rem 0.6rem', borderRadius: 4, marginBottom: '0.5rem', fontSize: '0.84rem' }}>{done}</div>}
+        {err && <div style={{ background: '#fdecea', color: '#c62828', padding: '0.4rem 0.6rem', borderRadius: 4, marginBottom: '0.5rem', fontSize: '0.84rem' }}>{err}</div>}
+        {rows.length === 0 ? (
+          <p style={{ color: '#888', margin: 0, fontSize: '0.85rem' }}>Tidak ada di bulan ini.</p>
+        ) : (
+          <table>
+            <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Cabang</th><th>Masuk</th><th>Pulang</th><th></th></tr></thead>
+            <tbody>
+              {rows.map((p) => (
+                <tr key={p.record_id}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{fmtDay(p.date)}</td>
+                  <td>
+                    <Link to={`/hr/employees/${p.employee_id}`}>{p.full_name}</Link>
+                    <div style={{ fontSize: '0.75rem', color: '#999', fontFamily: 'monospace' }}>{p.employee_code}</div>
+                  </td>
+                  <td style={{ fontSize: '0.85rem' }}>{p.branch_name}</td>
+                  <td>{fmtTime(p.check_in) || '—'}</td>
+                  <td>{fmtTime(p.check_out) || '—'}</td>
+                  <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                    <RowActions label={`Aksi untuk ${p.full_name || 'catatan ini'}`} disabled={busy} items={[
+                      { label: 'Jadikan Masuk Kerja', onClick: () => release([p]) },
+                    ]} />
                   </td>
                 </tr>
               ))}
@@ -355,35 +443,7 @@ export default function EvaluationAdjustments() {
             )}
           </div>
 
-          <h2 style={{ fontSize: '1.05rem', margin: '0 0 0.5rem' }}>Absen saat Libur</h2>
-          <div className="card" style={{ overflowX: 'auto' }}>
-            <p style={{ margin: '0 0 0.6rem', color: '#555', fontSize: '0.84rem' }}>
-              Karyawan absen di hari libur yang sudah disetujui. Status tetap <strong>libur</strong>, jadi hari ini tidak
-              dinilai terlambat/pulang awal dan tidak dipotong. Jika karyawan sebenarnya bekerja, batalkan liburnya atau
-              ubah statusnya di <Link to="/hr/attendance/corrections">Koreksi Kehadiran</Link>.
-            </p>
-            {data.leave_punches.length === 0 ? (
-              <p style={{ color: '#888', margin: 0, fontSize: '0.85rem' }}>Tidak ada di bulan ini.</p>
-            ) : (
-              <table>
-                <thead><tr><th>Tanggal</th><th>Karyawan</th><th>Cabang</th><th>Masuk</th><th>Pulang</th></tr></thead>
-                <tbody>
-                  {data.leave_punches.map((p) => (
-                    <tr key={p.record_id}>
-                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDay(p.date)}</td>
-                      <td>
-                        <Link to={`/hr/employees/${p.employee_id}`}>{p.full_name}</Link>
-                        <div style={{ fontSize: '0.75rem', color: '#999', fontFamily: 'monospace' }}>{p.employee_code}</div>
-                      </td>
-                      <td style={{ fontSize: '0.85rem' }}>{p.branch_name}</td>
-                      <td>{fmtTime(p.check_in) || '—'}</td>
-                      <td>{fmtTime(p.check_out) || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+          <LeavePunches data={data} onChanged={load} />
         </>
       )}
     </>

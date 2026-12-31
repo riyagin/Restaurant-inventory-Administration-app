@@ -591,6 +591,7 @@ export const clearAttendanceServedShift = (id) => api.delete(`/hr/attendance/${i
 export const getAttendanceLeaveInfo   = (id) => api.get(`/hr/attendance/${id}/leave`);
 export const markAttendanceAsLeave    = (id, data) => api.post(`/hr/attendance/${id}/to-leave`, data);
 export const releaseAttendanceLeave   = (id, data) => api.post(`/hr/attendance/${id}/release-leave`, data);
+export const releaseLeavePunches      = (data) => api.post('/hr/attendance/release-leave-punches', data);
 
 export const parseFingerprintImport   = (formData) => api.post('/hr/attendance/fingerprint-import/parse', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 export const confirmFingerprintImport = (formData) => api.post('/hr/attendance/fingerprint-import/confirm', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
