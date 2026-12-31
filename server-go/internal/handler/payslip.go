@@ -159,6 +159,12 @@ func (h *PayslipHandler) buildPayslipData(r *http.Request, lineID pgtype.UUID) (
 			Amount: line.OvertimeHourlyAmount,
 		})
 	}
+	if line.UnusedLeaveAmount != 0 {
+		earnings = append(earnings, service.PayslipLineItem{
+			Label:  fmt.Sprintf("Jatah Libur Tidak Diambil (%d hari)", line.UnusedLeaveDays),
+			Amount: line.UnusedLeaveAmount,
+		})
+	}
 	// Holidays worked pay a normal day; their uang makan is doubled and the
 	// extra is handed out in cash on the day, so it sits with the cash items.
 	if line.PublicHolidayAmount != 0 {
@@ -205,7 +211,25 @@ func (h *PayslipHandler) buildPayslipData(r *http.Request, lineID pgtype.UUID) (
 	if a, aerr := h.queries.GetPayrollLineAlpha(ctx, lineID); aerr == nil {
 		alphaDays, alphaAmount = a.AlphaUnpaidDays, a.AlphaDeduction
 	}
-	if leave := line.UnpaidLeaveDeduction - alphaAmount; leave != 0 {
+	// Overridden in review: the leave/Alpha split no longer adds up, so the
+	// cut in force is shown as one row.
+	leaveOverridden := false
+	if adj, aerr := h.queries.ListPayrollLineAdjustments(ctx, lineID); aerr == nil {
+		for _, a := range adj {
+			if a.Kind == service.AdjustUnpaidLeave {
+				leaveOverridden = true
+			}
+		}
+	}
+	if leaveOverridden {
+		if line.UnpaidLeaveDeduction != 0 {
+			deductions = append(deductions, service.PayslipLineItem{
+				Label:  fmt.Sprintf("Libur Tanpa Gaji / Alpha (%d hari, disesuaikan)", line.UnpaidLeaveDays),
+				Amount: line.UnpaidLeaveDeduction,
+			})
+		}
+		alphaAmount = 0
+	} else if leave := line.UnpaidLeaveDeduction - alphaAmount; leave != 0 {
 		deductions = append(deductions, service.PayslipLineItem{
 			Label:  fmt.Sprintf("Libur Tanpa Gaji (%d hari)", line.UnpaidLeaveDays-alphaDays),
 			Amount: leave,

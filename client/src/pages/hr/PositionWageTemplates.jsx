@@ -139,7 +139,7 @@ function TemplateEditor({ row, onClose, onSaved }) {
   }, [row]);
 
   const meta = (id) => catalog.find((c) => c.id === id) || {};
-  const wd = Number(form.working_days_per_month || 0);
+  const wd = 26;
   const dailyRate = wd >= 1 ? Math.round(Number(form.base_salary || 0) / wd) : 0;
 
   const save = async (e) => {
@@ -182,8 +182,7 @@ function TemplateEditor({ row, onClose, onSaved }) {
               </div>
               <div className="form-group">
                 <label>Hari Kerja / Bulan</label>
-                <input type="number" min="1" max="31" value={form.working_days_per_month}
-                  onChange={(e) => setForm((f) => ({ ...f, working_days_per_month: e.target.value }))} />
+                <input type="number" value={26} disabled title="Upah harian selalu gaji pokok ÷ 26" />
               </div>
               <div className="form-group">
                 <label>Tarif Harian (otomatis)</label>

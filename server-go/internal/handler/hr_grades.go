@@ -185,6 +185,7 @@ func (h *HRWagesHandler) SavePositionTemplate(w http.ResponseWriter, r *http.Req
 		respondError(w, http.StatusBadRequest, "gaji pokok tidak boleh negatif")
 		return
 	}
+	body.WorkingDaysPerMonth = service.StandardWorkingDays // daily wage is always base / 26
 	if body.WorkingDaysPerMonth < 1 || body.WorkingDaysPerMonth > 31 {
 		respondError(w, http.StatusBadRequest, "hari kerja per bulan harus antara 1 dan 31")
 		return

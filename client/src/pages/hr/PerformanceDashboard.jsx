@@ -44,8 +44,8 @@ function ScoreBadge({ score }) {
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('id-ID', { day: '2-digit', month: 'short' }) : '-';
 
 // Uang makan (daily_allowance components, paid in cash every day outside
-// payroll) earned in the month, next to base salary, so a review shows what the
-// employee actually takes home, not only the score.
+// payroll) earned in the month, shown next to base salary for information only:
+// it is never added to the salary figures.
 function DailyAllowancePanel({ a }) {
   if (!a?.has_wage) {
     return <div style={{ padding: '0.75rem', color: '#888', fontSize: '0.85rem' }}>Belum ada struktur upah — uang makan tidak dapat dihitung.</div>;
@@ -69,10 +69,8 @@ function DailyAllowancePanel({ a }) {
           </div>
         </div>
       ))}
-      <div>
-        <div style={{ fontSize: '0.75rem', color: '#888' }}>Gaji Pokok + Uang Makan</div>
-        <div style={{ fontWeight: 700 }}>{fmtIDR(Number(a.base_salary) + Number(a.total))}</div>
-        <div style={{ fontSize: '0.75rem', color: '#667' }}>sebelum tunjangan, lembur & potongan</div>
+      <div style={{ alignSelf: 'center', fontSize: '0.75rem', color: '#667', maxWidth: 220 }}>
+        Uang makan dibayar tunai setiap hari — hanya informasi, tidak termasuk gaji bulanan.
       </div>
     </div>
   );

@@ -141,6 +141,8 @@ type CalcLineInput struct {
 	UnpaidLeaveDeduction    int64
 	HalfDayDeduction        int64
 	AttendanceCutDeduction  int64
+	// UnusedLeaveAmount pays the allowance days not taken (UnusedLeavePay).
+	UnusedLeaveAmount int64
 }
 
 // CalcLineResult holds the derived amounts for a payroll line.
@@ -168,7 +170,7 @@ type CalcLineResult struct {
 // books it with the month's uang makan (PostDailyAllowancePeriod).
 //
 //	gross_pay = base_salary + allowance_total + bonus_total + overtime_amount
-//	            + overtime_hourly_amount
+//	            + overtime_hourly_amount + unused_leave_amount
 //	net_pay   = gross_pay − component_deduction_total − kasbon_deduction − unpaid_leave_deduction
 //	            − half_day_deduction − attendance_cut_deduction
 //
@@ -180,7 +182,7 @@ func CalcLine(in CalcLineInput) CalcLineResult {
 	overtimeHourly := roundHalfUp(in.OvertimeHours * float64(in.OvertimeHourlyRate) * in.OvertimeMultiplier)
 	holiday := HolidayMealExtra(in.PublicHolidayDays, in.PublicHolidayRate, in.HolidayMultiplier)
 
-	gross := in.BaseSalary + in.AllowanceTotal + in.BonusTotal + overtime + overtimeHourly
+	gross := in.BaseSalary + in.AllowanceTotal + in.BonusTotal + overtime + overtimeHourly + in.UnusedLeaveAmount
 	net := NetPay(gross, in.ComponentDeductionTotal, in.KasbonDeduction, in.UnpaidLeaveDeduction, in.HalfDayDeduction, in.AttendanceCutDeduction)
 
 	return CalcLineResult{
@@ -378,7 +380,9 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			continue
 		}
 		sched := getSched(emp.BranchID)
-		hourlyRate := HourlyRateFromDaily(ws.DailyRate, sched)
+		// Every day added or cut is base / 26 (service/payroll_rules.go).
+		dailyRate := DailyRateFromBase(ws.BaseSalary)
+		hourlyRate := HourlyRateFromDaily(dailyRate, sched)
 
 		// Snapshot allowance/bonus/deduction totals from every wage structure
 		// component — fixed AND variable (variable components carry their current
@@ -483,14 +487,14 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 
 		// Leave that costs pay: unpaid leave (Saturday/Sunday 2× daily rate) and
 		// sick leave without a doctor's note (1× daily rate).
-		unpaidDays, unpaidDeduction, err := LeavePayCut(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate)
+		unpaidDays, unpaidDeduction, err := LeavePayCut(ctx, qtx, emp.ID, cutFrom, end, dailyRate)
 		if err != nil {
 			return nil, err
 		}
 		// Alpha the leave allowance could not cover (service/alpha.go). Folded
 		// into the unpaid-leave figures so every net-pay formula already counts
 		// it; the Alpha share is recorded separately below for the payslip.
-		alphaDays, alphaDeduction, err := AlphaPayCut(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate)
+		alphaDays, alphaDeduction, err := AlphaPayCut(ctx, qtx, emp.ID, cutFrom, end, dailyRate)
 		if err != nil {
 			return nil, err
 		}
@@ -505,14 +509,20 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 		}
 
 		// Late arrival / early departure: the pay for the minutes not worked.
-		cut, err := AttendanceCutsForPeriod(ctx, qtx, emp.ID, cutFrom, end, ws.DailyRate, sched)
+		cut, err := AttendanceCutsForPeriod(ctx, qtx, emp.ID, cutFrom, end, dailyRate, sched)
+		if err != nil {
+			return nil, err
+		}
+
+		// Allowance days not taken are paid out at the daily wage.
+		unusedDays, unusedAmount, err := UnusedLeavePay(ctx, qtx, emp.ID, periodMonth, start, pw, dailyRate)
 		if err != nil {
 			return nil, err
 		}
 
 		calc := CalcLine(CalcLineInput{
 			BaseSalary:              baseSalary,
-			DailyRate:               ws.DailyRate,
+			DailyRate:               dailyRate,
 			OvertimeDays:            0, // entered manually during review (no day-based attendance signal)
 			OvertimeHours:           overtimeHours,
 			OvertimeHourlyRate:      hourlyRate,
@@ -527,6 +537,7 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			UnpaidLeaveDeduction:    unpaidDeduction,
 			HalfDayDeduction:        halfDayDeduction,
 			AttendanceCutDeduction:  cut.Amount,
+			UnusedLeaveAmount:       unusedAmount,
 		})
 
 		// Wholly on probation with nothing else to pay or recover: every day
@@ -541,7 +552,7 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 			EmployeeID:              emp.ID,
 			WageStructureID:         ws.ID,
 			BaseSalary:              baseSalary,
-			DailyRate:               ws.DailyRate,
+			DailyRate:               dailyRate,
 			OvertimeDays:            NumericFromFloat(0),
 			PublicHolidayDays:       NumericFromFloat(float64(holidayCount)),
 			OvertimeAmount:          calc.OvertimeAmount,
@@ -581,6 +592,11 @@ func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPerio
 		}
 		if err := qtx.SetPayrollLineHolidayRate(ctx, &db.SetPayrollLineHolidayRateParams{
 			ID: line.ID, PublicHolidayRate: holidayRate,
+		}); err != nil {
+			return nil, err
+		}
+		if err := qtx.SetPayrollLineUnusedLeave(ctx, &db.SetPayrollLineUnusedLeaveParams{
+			ID: line.ID, UnusedLeaveDays: int32(unusedDays), UnusedLeaveAmount: unusedAmount,
 		}); err != nil {
 			return nil, err
 		}
@@ -654,6 +670,7 @@ func ReviewLine(ctx context.Context, qtx *db.Queries, line *db.PayrollLine, in R
 		UnpaidLeaveDeduction:    line.UnpaidLeaveDeduction,
 		HalfDayDeduction:        line.HalfDayDeduction,
 		AttendanceCutDeduction:  line.AttendanceCutDeduction,
+		UnusedLeaveAmount:       line.UnusedLeaveAmount,
 	})
 
 	return qtx.UpdatePayrollLineReview(ctx, &db.UpdatePayrollLineReviewParams{
@@ -687,8 +704,9 @@ func ClosePeriod(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod)
 		return nil, ErrLinesNotReviewed
 	}
 
-	// Mark kasbon installments deducted + resolve fully-paid kasbons. We re-pull the
-	// pending installments due this month per employee and link them to the line.
+	// Settle kasbon: the line's kasbon cut (possibly overridden in review) repays
+	// the installments due this month; whatever was not cut moves to next month,
+	// and a larger cut repays future installments early (SettleKasbonForLine).
 	lines, err := qtx.ListPayrollLinesForPeriod(ctx, &db.ListPayrollLinesForPeriodParams{
 		PayrollPeriodID: period.ID,
 	})
@@ -697,17 +715,8 @@ func ClosePeriod(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod)
 	}
 	periodMonth := period.PeriodMonth.Time
 	for _, l := range lines {
-		installments, err := GetPendingInstallments(ctx, qtx, l.EmployeeID, periodMonth)
-		if err != nil {
+		if err := SettleKasbonForLine(ctx, qtx, l.EmployeeID, l.ID, periodMonth, l.KasbonDeduction); err != nil {
 			return nil, err
-		}
-		for _, ins := range installments {
-			if err := MarkInstallmentDeducted(ctx, qtx, ins.ID, l.ID); err != nil {
-				return nil, err
-			}
-			if err := ResolveKasbonIfComplete(ctx, qtx, ins.KasbonID); err != nil {
-				return nil, err
-			}
 		}
 	}
 

@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addToKasbonInstallment = `-- name: AddToKasbonInstallment :exec
+INSERT INTO kasbon_installments (id, kasbon_id, due_month, amount, payroll_line_id, status)
+VALUES (gen_random_uuid(), $1, $2, $3, $4, $5)
+ON CONFLICT (kasbon_id, due_month) DO UPDATE
+SET amount = kasbon_installments.amount + EXCLUDED.amount,
+    payroll_line_id = EXCLUDED.payroll_line_id,
+    status = EXCLUDED.status
+`
+
+type AddToKasbonInstallmentParams struct {
+	KasbonID      pgtype.UUID `json:"kasbon_id"`
+	DueMonth      pgtype.Date `json:"due_month"`
+	Amount        int64       `json:"amount"`
+	PayrollLineID pgtype.UUID `json:"payroll_line_id"`
+	Status        string      `json:"status"`
+}
+
+// Adds an amount to a kasbon's installment for a month, creating it if there is
+// none (one installment per kasbon per month).
+func (q *Queries) AddToKasbonInstallment(ctx context.Context, arg *AddToKasbonInstallmentParams) error {
+	_, err := q.db.Exec(ctx, addToKasbonInstallment,
+		arg.KasbonID,
+		arg.DueMonth,
+		arg.Amount,
+		arg.PayrollLineID,
+		arg.Status,
+	)
+	return err
+}
+
 const approveKasbon = `-- name: ApproveKasbon :one
 UPDATE kasbons
 SET status = 'approved', approved_by = $1, approved_at = now(), approval_note = $2
@@ -163,6 +193,15 @@ func (q *Queries) CreateKasbonInstallment(ctx context.Context, arg *CreateKasbon
 	return &i, err
 }
 
+const deleteKasbonInstallment = `-- name: DeleteKasbonInstallment :exec
+DELETE FROM kasbon_installments WHERE id = $1
+`
+
+func (q *Queries) DeleteKasbonInstallment(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteKasbonInstallment, id)
+	return err
+}
+
 const deleteKasbonInstallments = `-- name: DeleteKasbonInstallments :exec
 DELETE FROM kasbon_installments WHERE kasbon_id = $1
 `
@@ -249,6 +288,51 @@ func (q *Queries) GetMaxKasbonSeqForYear(ctx context.Context, dollar_1 string) (
 	var max_seq int32
 	err := row.Scan(&max_seq)
 	return max_seq, err
+}
+
+const listFuturePendingInstallmentsForEmployee = `-- name: ListFuturePendingInstallmentsForEmployee :many
+SELECT ki.id, ki.kasbon_id, ki.due_month, ki.amount, ki.payroll_line_id, ki.status
+FROM kasbon_installments ki
+JOIN kasbons k ON k.id = ki.kasbon_id
+WHERE k.employee_id = $1
+  AND k.status = 'processed'
+  AND ki.status = 'pending'
+  AND ki.due_month > $2
+ORDER BY ki.due_month, ki.id
+`
+
+type ListFuturePendingInstallmentsForEmployeeParams struct {
+	EmployeeID pgtype.UUID `json:"employee_id"`
+	DueMonth   pgtype.Date `json:"due_month"`
+}
+
+// Pending installments of processed kasbons due after the month, in due order:
+// where a kasbon cut larger than this month's installments is taken from.
+func (q *Queries) ListFuturePendingInstallmentsForEmployee(ctx context.Context, arg *ListFuturePendingInstallmentsForEmployeeParams) ([]*KasbonInstallment, error) {
+	rows, err := q.db.Query(ctx, listFuturePendingInstallmentsForEmployee, arg.EmployeeID, arg.DueMonth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*KasbonInstallment
+	for rows.Next() {
+		var i KasbonInstallment
+		if err := rows.Scan(
+			&i.ID,
+			&i.KasbonID,
+			&i.DueMonth,
+			&i.Amount,
+			&i.PayrollLineID,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listKasbonInstallments = `-- name: ListKasbonInstallments :many
@@ -638,6 +722,21 @@ func (q *Queries) SetKasbonResolved(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const sumOutstandingInstallmentsForEmployee = `-- name: SumOutstandingInstallmentsForEmployee :one
+SELECT COALESCE(SUM(ki.amount), 0)::bigint
+FROM kasbon_installments ki
+JOIN kasbons k ON k.id = ki.kasbon_id
+WHERE k.employee_id = $1 AND k.status = 'processed' AND ki.status = 'pending'
+`
+
+// Everything still owed on the employee's processed kasbons.
+func (q *Queries) SumOutstandingInstallmentsForEmployee(ctx context.Context, employeeID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, sumOutstandingInstallmentsForEmployee, employeeID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const updateKasbon = `-- name: UpdateKasbon :one
 UPDATE kasbons
 SET amount = $1, details = $2, sending_method = $3, fund_source_account_id = $4,
@@ -688,4 +787,18 @@ func (q *Queries) UpdateKasbon(ctx context.Context, arg *UpdateKasbonParams) (*K
 		&i.ApprovalTrack,
 	)
 	return &i, err
+}
+
+const updateKasbonInstallmentAmount = `-- name: UpdateKasbonInstallmentAmount :exec
+UPDATE kasbon_installments SET amount = $1 WHERE id = $2
+`
+
+type UpdateKasbonInstallmentAmountParams struct {
+	Amount int64       `json:"amount"`
+	ID     pgtype.UUID `json:"id"`
+}
+
+func (q *Queries) UpdateKasbonInstallmentAmount(ctx context.Context, arg *UpdateKasbonInstallmentAmountParams) error {
+	_, err := q.db.Exec(ctx, updateKasbonInstallmentAmount, arg.Amount, arg.ID)
+	return err
 }

@@ -116,7 +116,7 @@ VALUES (
     $22, $23,
     $24, $25
 )
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount
 `
 
 type CreatePayrollLineParams struct {
@@ -214,6 +214,8 @@ func (q *Queries) CreatePayrollLine(ctx context.Context, arg *CreatePayrollLineP
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
 		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 	)
 	return &i, err
 }
@@ -297,6 +299,21 @@ DELETE FROM payroll_lines WHERE id = $1
 
 func (q *Queries) DeletePayrollLine(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, deletePayrollLine, id)
+	return err
+}
+
+const deletePayrollLineAdjustment = `-- name: DeletePayrollLineAdjustment :exec
+DELETE FROM payroll_line_adjustments
+WHERE payroll_line_id = $1 AND kind = $2
+`
+
+type DeletePayrollLineAdjustmentParams struct {
+	PayrollLineID pgtype.UUID `json:"payroll_line_id"`
+	Kind          string      `json:"kind"`
+}
+
+func (q *Queries) DeletePayrollLineAdjustment(ctx context.Context, arg *DeletePayrollLineAdjustmentParams) error {
+	_, err := q.db.Exec(ctx, deletePayrollLineAdjustment, arg.PayrollLineID, arg.Kind)
 	return err
 }
 
@@ -424,7 +441,7 @@ func (q *Queries) GetBonusEligibleLines(ctx context.Context, arg *GetBonusEligib
 }
 
 const getPayrollLineByID = `-- name: GetPayrollLineByID :one
-SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days FROM payroll_lines
+SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount FROM payroll_lines
 WHERE id = $1
 `
 
@@ -468,12 +485,14 @@ func (q *Queries) GetPayrollLineByID(ctx context.Context, id pgtype.UUID) (*Payr
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
 		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 	)
 	return &i, err
 }
 
 const getPayrollLineByPeriodEmployee = `-- name: GetPayrollLineByPeriodEmployee :one
-SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days FROM payroll_lines
+SELECT id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount FROM payroll_lines
 WHERE payroll_period_id = $1 AND employee_id = $2
 `
 
@@ -522,6 +541,8 @@ func (q *Queries) GetPayrollLineByPeriodEmployee(ctx context.Context, arg *GetPa
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
 		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 	)
 	return &i, err
 }
@@ -537,6 +558,7 @@ SELECT
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction,
+    l.unused_leave_days, l.unused_leave_amount,
     e.full_name AS employee_name, e.employee_code, e.join_date,
     pos.name AS position_name,
     b.name   AS branch_name,
@@ -575,6 +597,8 @@ type GetPayrollLineForPayslipRow struct {
 	HalfDayDeduction        int64          `json:"half_day_deduction"`
 	AttendanceCutMinutes    int32          `json:"attendance_cut_minutes"`
 	AttendanceCutDeduction  int64          `json:"attendance_cut_deduction"`
+	UnusedLeaveDays         int32          `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64          `json:"unused_leave_amount"`
 	EmployeeName            string         `json:"employee_name"`
 	EmployeeCode            string         `json:"employee_code"`
 	JoinDate                pgtype.Date    `json:"join_date"`
@@ -617,6 +641,8 @@ func (q *Queries) GetPayrollLineForPayslip(ctx context.Context, id pgtype.UUID) 
 		&i.HalfDayDeduction,
 		&i.AttendanceCutMinutes,
 		&i.AttendanceCutDeduction,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 		&i.EmployeeName,
 		&i.EmployeeCode,
 		&i.JoinDate,
@@ -970,6 +996,89 @@ func (q *Queries) ListPayrollBranchPostingTotals(ctx context.Context, payrollPer
 	return items, nil
 }
 
+const listPayrollLineAdjustments = `-- name: ListPayrollLineAdjustments :many
+SELECT a.payroll_line_id, a.kind, a.calculated_amount, a.amount, a.note, a.updated_by, a.updated_at, COALESCE(u.username, '')::text AS updated_by_name
+FROM payroll_line_adjustments a
+LEFT JOIN users u ON u.id = a.updated_by
+WHERE a.payroll_line_id = $1
+ORDER BY a.kind
+`
+
+type ListPayrollLineAdjustmentsRow struct {
+	PayrollLineID    pgtype.UUID        `json:"payroll_line_id"`
+	Kind             string             `json:"kind"`
+	CalculatedAmount int64              `json:"calculated_amount"`
+	Amount           int64              `json:"amount"`
+	Note             string             `json:"note"`
+	UpdatedBy        pgtype.UUID        `json:"updated_by"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	UpdatedByName    string             `json:"updated_by_name"`
+}
+
+func (q *Queries) ListPayrollLineAdjustments(ctx context.Context, payrollLineID pgtype.UUID) ([]*ListPayrollLineAdjustmentsRow, error) {
+	rows, err := q.db.Query(ctx, listPayrollLineAdjustments, payrollLineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListPayrollLineAdjustmentsRow
+	for rows.Next() {
+		var i ListPayrollLineAdjustmentsRow
+		if err := rows.Scan(
+			&i.PayrollLineID,
+			&i.Kind,
+			&i.CalculatedAmount,
+			&i.Amount,
+			&i.Note,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+			&i.UpdatedByName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPayrollLineAdjustmentsForPeriod = `-- name: ListPayrollLineAdjustmentsForPeriod :many
+SELECT a.payroll_line_id, a.kind, a.calculated_amount, a.amount, a.note, a.updated_by, a.updated_at
+FROM payroll_line_adjustments a
+JOIN payroll_lines l ON l.id = a.payroll_line_id
+WHERE l.payroll_period_id = $1
+`
+
+func (q *Queries) ListPayrollLineAdjustmentsForPeriod(ctx context.Context, payrollPeriodID pgtype.UUID) ([]*PayrollLineAdjustment, error) {
+	rows, err := q.db.Query(ctx, listPayrollLineAdjustmentsForPeriod, payrollPeriodID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*PayrollLineAdjustment
+	for rows.Next() {
+		var i PayrollLineAdjustment
+		if err := rows.Scan(
+			&i.PayrollLineID,
+			&i.Kind,
+			&i.CalculatedAmount,
+			&i.Amount,
+			&i.Note,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayrollLineBranchTotals = `-- name: ListPayrollLineBranchTotals :many
 SELECT e.branch_id, COALESCE(SUM(l.gross_pay), 0)::bigint AS total_gross,
        COALESCE(SUM(l.net_pay), 0)::bigint AS total_net,
@@ -1056,6 +1165,7 @@ SELECT
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
+    l.unused_leave_days, l.unused_leave_amount,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name
@@ -1116,6 +1226,8 @@ type ListPayrollLinesForPeriodRow struct {
 	AttendanceCutMinutes    int32              `json:"attendance_cut_minutes"`
 	AttendanceCutDeduction  int64              `json:"attendance_cut_deduction"`
 	ProbationDays           int32              `json:"probation_days"`
+	UnusedLeaveDays         int32              `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
 	EmployeeName            string             `json:"employee_name"`
 	EmployeeCode            string             `json:"employee_code"`
 	PositionID              pgtype.UUID        `json:"position_id"`
@@ -1172,6 +1284,8 @@ func (q *Queries) ListPayrollLinesForPeriod(ctx context.Context, arg *ListPayrol
 			&i.AttendanceCutMinutes,
 			&i.AttendanceCutDeduction,
 			&i.ProbationDays,
+			&i.UnusedLeaveDays,
+			&i.UnusedLeaveAmount,
 			&i.EmployeeName,
 			&i.EmployeeCode,
 			&i.PositionID,
@@ -1190,7 +1304,7 @@ func (q *Queries) ListPayrollLinesForPeriod(ctx context.Context, arg *ListPayrol
 }
 
 const listPayrollLinesForRefresh = `-- name: ListPayrollLinesForRefresh :many
-SELECT l.id, l.payroll_period_id, l.employee_id, l.wage_structure_id, l.base_salary, l.daily_rate, l.overtime_days, l.public_holiday_days, l.overtime_amount, l.public_holiday_amount, l.allowance_total, l.bonus_total, l.component_deduction_total, l.kasbon_deduction, l.unpaid_leave_days, l.unpaid_leave_deduction, l.gross_pay, l.net_pay, l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note, l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount, l.half_day_hours, l.half_day_deduction, l.attendance_cut_minutes, l.attendance_cut_deduction, l.performance_grade, l.grade_pay_percent, l.public_holiday_rate, l.alpha_unpaid_days, l.alpha_deduction, l.probation_days, e.full_name AS employee_name, e.branch_id
+SELECT l.id, l.payroll_period_id, l.employee_id, l.wage_structure_id, l.base_salary, l.daily_rate, l.overtime_days, l.public_holiday_days, l.overtime_amount, l.public_holiday_amount, l.allowance_total, l.bonus_total, l.component_deduction_total, l.kasbon_deduction, l.unpaid_leave_days, l.unpaid_leave_deduction, l.gross_pay, l.net_pay, l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note, l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount, l.half_day_hours, l.half_day_deduction, l.attendance_cut_minutes, l.attendance_cut_deduction, l.performance_grade, l.grade_pay_percent, l.public_holiday_rate, l.alpha_unpaid_days, l.alpha_deduction, l.probation_days, l.unused_leave_days, l.unused_leave_amount, e.full_name AS employee_name, e.branch_id
 FROM payroll_lines l
 JOIN employees e ON e.id = l.employee_id
 WHERE l.payroll_period_id = $1
@@ -1234,6 +1348,8 @@ type ListPayrollLinesForRefreshRow struct {
 	AlphaUnpaidDays         int32              `json:"alpha_unpaid_days"`
 	AlphaDeduction          int64              `json:"alpha_deduction"`
 	ProbationDays           int32              `json:"probation_days"`
+	UnusedLeaveDays         int32              `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
 	EmployeeName            string             `json:"employee_name"`
 	BranchID                pgtype.UUID        `json:"branch_id"`
 }
@@ -1286,6 +1402,8 @@ func (q *Queries) ListPayrollLinesForRefresh(ctx context.Context, payrollPeriodI
 			&i.AlphaUnpaidDays,
 			&i.AlphaDeduction,
 			&i.ProbationDays,
+			&i.UnusedLeaveDays,
+			&i.UnusedLeaveAmount,
 			&i.EmployeeName,
 			&i.BranchID,
 		); err != nil {
@@ -1463,6 +1581,98 @@ func (q *Queries) MarkPayrollPostingPosted(ctx context.Context, arg *MarkPayroll
 	return err
 }
 
+const setPayrollLineCuts = `-- name: SetPayrollLineCuts :one
+UPDATE payroll_lines
+SET kasbon_deduction         = $1,
+    unpaid_leave_deduction   = $2,
+    half_day_deduction       = $3,
+    attendance_cut_deduction = $4,
+    net_pay                  = $5
+WHERE id = $6
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount
+`
+
+type SetPayrollLineCutsParams struct {
+	KasbonDeduction        int64       `json:"kasbon_deduction"`
+	UnpaidLeaveDeduction   int64       `json:"unpaid_leave_deduction"`
+	HalfDayDeduction       int64       `json:"half_day_deduction"`
+	AttendanceCutDeduction int64       `json:"attendance_cut_deduction"`
+	NetPay                 int64       `json:"net_pay"`
+	ID                     pgtype.UUID `json:"id"`
+}
+
+// The cuts in force after a reviewer override, with the net pay they give.
+func (q *Queries) SetPayrollLineCuts(ctx context.Context, arg *SetPayrollLineCutsParams) (*PayrollLine, error) {
+	row := q.db.QueryRow(ctx, setPayrollLineCuts,
+		arg.KasbonDeduction,
+		arg.UnpaidLeaveDeduction,
+		arg.HalfDayDeduction,
+		arg.AttendanceCutDeduction,
+		arg.NetPay,
+		arg.ID,
+	)
+	var i PayrollLine
+	err := row.Scan(
+		&i.ID,
+		&i.PayrollPeriodID,
+		&i.EmployeeID,
+		&i.WageStructureID,
+		&i.BaseSalary,
+		&i.DailyRate,
+		&i.OvertimeDays,
+		&i.PublicHolidayDays,
+		&i.OvertimeAmount,
+		&i.PublicHolidayAmount,
+		&i.AllowanceTotal,
+		&i.BonusTotal,
+		&i.ComponentDeductionTotal,
+		&i.KasbonDeduction,
+		&i.UnpaidLeaveDays,
+		&i.UnpaidLeaveDeduction,
+		&i.GrossPay,
+		&i.NetPay,
+		&i.PerformanceScore,
+		&i.Reviewed,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewNote,
+		&i.OvertimeHours,
+		&i.OvertimeHourlyRate,
+		&i.OvertimeHourlyAmount,
+		&i.HalfDayHours,
+		&i.HalfDayDeduction,
+		&i.AttendanceCutMinutes,
+		&i.AttendanceCutDeduction,
+		&i.PerformanceGrade,
+		&i.GradePayPercent,
+		&i.PublicHolidayRate,
+		&i.AlphaUnpaidDays,
+		&i.AlphaDeduction,
+		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
+	)
+	return &i, err
+}
+
+const setPayrollLineUnusedLeave = `-- name: SetPayrollLineUnusedLeave :exec
+UPDATE payroll_lines
+SET unused_leave_days = $1, unused_leave_amount = $2
+WHERE id = $3
+`
+
+type SetPayrollLineUnusedLeaveParams struct {
+	UnusedLeaveDays   int32       `json:"unused_leave_days"`
+	UnusedLeaveAmount int64       `json:"unused_leave_amount"`
+	ID                pgtype.UUID `json:"id"`
+}
+
+// Allowance days not taken, paid out at the daily wage (part of gross pay).
+func (q *Queries) SetPayrollLineUnusedLeave(ctx context.Context, arg *SetPayrollLineUnusedLeaveParams) error {
+	_, err := q.db.Exec(ctx, setPayrollLineUnusedLeave, arg.UnusedLeaveDays, arg.UnusedLeaveAmount, arg.ID)
+	return err
+}
+
 const sumHalfDayLostMinutes = `-- name: SumHalfDayLostMinutes :one
 SELECT COALESCE(SUM(half_day_lost_minutes), 0)::bigint AS total
 FROM attendance_records
@@ -1488,7 +1698,7 @@ const unreviewPayrollLine = `-- name: UnreviewPayrollLine :one
 UPDATE payroll_lines
 SET reviewed = false, reviewed_by = NULL, reviewed_at = NULL
 WHERE id = $1
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount
 `
 
 func (q *Queries) UnreviewPayrollLine(ctx context.Context, id pgtype.UUID) (*PayrollLine, error) {
@@ -1531,8 +1741,28 @@ func (q *Queries) UnreviewPayrollLine(ctx context.Context, id pgtype.UUID) (*Pay
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
 		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 	)
 	return &i, err
+}
+
+const updatePayrollLineAdjustmentCalculated = `-- name: UpdatePayrollLineAdjustmentCalculated :exec
+UPDATE payroll_line_adjustments
+SET calculated_amount = $1
+WHERE payroll_line_id = $2 AND kind = $3
+`
+
+type UpdatePayrollLineAdjustmentCalculatedParams struct {
+	CalculatedAmount int64       `json:"calculated_amount"`
+	PayrollLineID    pgtype.UUID `json:"payroll_line_id"`
+	Kind             string      `json:"kind"`
+}
+
+// "Perbarui Potongan" re-derived the cut; the override stays in force.
+func (q *Queries) UpdatePayrollLineAdjustmentCalculated(ctx context.Context, arg *UpdatePayrollLineAdjustmentCalculatedParams) error {
+	_, err := q.db.Exec(ctx, updatePayrollLineAdjustmentCalculated, arg.CalculatedAmount, arg.PayrollLineID, arg.Kind)
+	return err
 }
 
 const updatePayrollLineComponentAmount = `-- name: UpdatePayrollLineComponentAmount :exec
@@ -1571,8 +1801,10 @@ SET allowance_total          = $1,
     half_day_deduction       = $16,
     attendance_cut_minutes   = $17,
     attendance_cut_deduction = $18,
-    net_pay                  = $19
-WHERE id = $20
+    unused_leave_days        = $19,
+    unused_leave_amount      = $20,
+    net_pay                  = $21
+WHERE id = $22
 `
 
 type UpdatePayrollLineDeductionsParams struct {
@@ -1594,6 +1826,8 @@ type UpdatePayrollLineDeductionsParams struct {
 	HalfDayDeduction        int64          `json:"half_day_deduction"`
 	AttendanceCutMinutes    int32          `json:"attendance_cut_minutes"`
 	AttendanceCutDeduction  int64          `json:"attendance_cut_deduction"`
+	UnusedLeaveDays         int32          `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64          `json:"unused_leave_amount"`
 	NetPay                  int64          `json:"net_pay"`
 	ID                      pgtype.UUID    `json:"id"`
 }
@@ -1622,6 +1856,8 @@ func (q *Queries) UpdatePayrollLineDeductions(ctx context.Context, arg *UpdatePa
 		arg.HalfDayDeduction,
 		arg.AttendanceCutMinutes,
 		arg.AttendanceCutDeduction,
+		arg.UnusedLeaveDays,
+		arg.UnusedLeaveAmount,
 		arg.NetPay,
 		arg.ID,
 	)
@@ -1636,7 +1872,7 @@ SET overtime_days = $1, public_holiday_days = $2,
     reviewed = true, reviewed_by = $8, reviewed_at = now(), review_note = $9,
     overtime_hours = $10, overtime_hourly_amount = $11, allowance_total = $12
 WHERE id = $13
-RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days
+RETURNING id, payroll_period_id, employee_id, wage_structure_id, base_salary, daily_rate, overtime_days, public_holiday_days, overtime_amount, public_holiday_amount, allowance_total, bonus_total, component_deduction_total, kasbon_deduction, unpaid_leave_days, unpaid_leave_deduction, gross_pay, net_pay, performance_score, reviewed, reviewed_by, reviewed_at, review_note, overtime_hours, overtime_hourly_rate, overtime_hourly_amount, half_day_hours, half_day_deduction, attendance_cut_minutes, attendance_cut_deduction, performance_grade, grade_pay_percent, public_holiday_rate, alpha_unpaid_days, alpha_deduction, probation_days, unused_leave_days, unused_leave_amount
 `
 
 type UpdatePayrollLineReviewParams struct {
@@ -1709,6 +1945,8 @@ func (q *Queries) UpdatePayrollLineReview(ctx context.Context, arg *UpdatePayrol
 		&i.AlphaUnpaidDays,
 		&i.AlphaDeduction,
 		&i.ProbationDays,
+		&i.UnusedLeaveDays,
+		&i.UnusedLeaveAmount,
 	)
 	return &i, err
 }
@@ -1753,6 +1991,49 @@ func (q *Queries) UpdatePayrollOvertimeMultiplier(ctx context.Context, overtimeM
 	row := q.db.QueryRow(ctx, updatePayrollOvertimeMultiplier, overtimeMultiplier)
 	var i PayrollSetting
 	err := row.Scan(&i.ID, &i.OvertimeMultiplier, &i.HolidayMultiplier)
+	return &i, err
+}
+
+const upsertPayrollLineAdjustment = `-- name: UpsertPayrollLineAdjustment :one
+INSERT INTO payroll_line_adjustments (payroll_line_id, kind, calculated_amount, amount, note, updated_by, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, now())
+ON CONFLICT (payroll_line_id, kind) DO UPDATE
+SET calculated_amount = EXCLUDED.calculated_amount,
+    amount            = EXCLUDED.amount,
+    note              = EXCLUDED.note,
+    updated_by        = EXCLUDED.updated_by,
+    updated_at        = now()
+RETURNING payroll_line_id, kind, calculated_amount, amount, note, updated_by, updated_at
+`
+
+type UpsertPayrollLineAdjustmentParams struct {
+	PayrollLineID    pgtype.UUID `json:"payroll_line_id"`
+	Kind             string      `json:"kind"`
+	CalculatedAmount int64       `json:"calculated_amount"`
+	Amount           int64       `json:"amount"`
+	Note             string      `json:"note"`
+	UpdatedBy        pgtype.UUID `json:"updated_by"`
+}
+
+func (q *Queries) UpsertPayrollLineAdjustment(ctx context.Context, arg *UpsertPayrollLineAdjustmentParams) (*PayrollLineAdjustment, error) {
+	row := q.db.QueryRow(ctx, upsertPayrollLineAdjustment,
+		arg.PayrollLineID,
+		arg.Kind,
+		arg.CalculatedAmount,
+		arg.Amount,
+		arg.Note,
+		arg.UpdatedBy,
+	)
+	var i PayrollLineAdjustment
+	err := row.Scan(
+		&i.PayrollLineID,
+		&i.Kind,
+		&i.CalculatedAmount,
+		&i.Amount,
+		&i.Note,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
 	return &i, err
 }
 

@@ -831,6 +831,18 @@ type PayrollLine struct {
 	AlphaUnpaidDays         int32              `json:"alpha_unpaid_days"`
 	AlphaDeduction          int64              `json:"alpha_deduction"`
 	ProbationDays           int32              `json:"probation_days"`
+	UnusedLeaveDays         int32              `json:"unused_leave_days"`
+	UnusedLeaveAmount       int64              `json:"unused_leave_amount"`
+}
+
+type PayrollLineAdjustment struct {
+	PayrollLineID    pgtype.UUID        `json:"payroll_line_id"`
+	Kind             string             `json:"kind"`
+	CalculatedAmount int64              `json:"calculated_amount"`
+	Amount           int64              `json:"amount"`
+	Note             string             `json:"note"`
+	UpdatedBy        pgtype.UUID        `json:"updated_by"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
 type PayrollLineComponent struct {

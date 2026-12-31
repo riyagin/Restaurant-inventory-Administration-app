@@ -38,6 +38,10 @@ import (
 // net) are recomputed with CalcLine and the current multipliers, exactly as
 // reviewing the line does — so a line also picks up a change to how CalcLine
 // prices it. To rebuild a line from scratch (new wage structure), regenerate it.
+//
+// Reviewer overrides of a cut (payroll_line_adjustments) stay in force: the
+// refresh updates their calculated figure only. Allowance days not taken
+// (UnusedLeavePay) are re-derived too.
 
 // LineDeductions are the attendance/leave-derived figures of a payroll line.
 type LineDeductions struct {
@@ -49,6 +53,9 @@ type LineDeductions struct {
 	HalfDayDeduction       int64
 	AttendanceCutMinutes   int
 	AttendanceCutDeduction int64
+	// Allowance days not taken and their pay (an addition, not a cut).
+	UnusedLeaveDays   int
+	UnusedLeaveAmount int64
 }
 
 // Total is what the deductions take off net pay.
@@ -185,7 +192,7 @@ func refreshLineGrade(ctx context.Context, qtx *db.Queries, l *db.ListPayrollLin
 // DeriveLineDeductions computes the attendance/leave deductions for one
 // employee over [start, end] at the line's frozen rates, from the current
 // records. GenerateLines and regenerateSingle compute the same figures inline.
-func DeriveLineDeductions(ctx context.Context, qtx *db.Queries, employeeID, branchID pgtype.UUID, start, end pgtype.Date, dailyRate, hourlyRate int64) (LineDeductions, error) {
+func DeriveLineDeductions(ctx context.Context, qtx *db.Queries, employeeID, branchID pgtype.UUID, periodMonth, start, end pgtype.Date, dailyRate, hourlyRate int64) (LineDeductions, error) {
 	var d LineDeductions
 	from, to := start.Time, end.Time
 
@@ -224,6 +231,11 @@ func DeriveLineDeductions(ctx context.Context, qtx *db.Queries, employeeID, bran
 	}
 	d.AttendanceCutMinutes = cut.Minutes
 	d.AttendanceCutDeduction = cut.Amount
+
+	d.UnusedLeaveDays, d.UnusedLeaveAmount, err = UnusedLeavePay(ctx, qtx, employeeID, periodMonth.Time, from, pw, dailyRate)
+	if err != nil {
+		return d, err
+	}
 	return d, nil
 }
 
@@ -250,12 +262,46 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 	if err != nil {
 		return nil, err
 	}
+	// Reviewer overrides of the cuts stay in force; only their calculated
+	// figure follows the records (service/payroll_rules.go).
+	adjRows, err := qtx.ListPayrollLineAdjustmentsForPeriod(ctx, period.ID)
+	if err != nil {
+		return nil, err
+	}
+	overridesBy := map[[16]byte]map[string]int64{}
+	for _, a := range adjRows {
+		m := overridesBy[a.PayrollLineID.Bytes]
+		if m == nil {
+			m = map[string]int64{}
+			overridesBy[a.PayrollLineID.Bytes] = m
+		}
+		m[a.Kind] = a.Amount
+	}
+
 	out := make([]LineRefreshResult, 0, len(lines))
 	for _, l := range lines {
-		d, err := DeriveLineDeductions(ctx, qtx, l.EmployeeID, l.BranchID, period.StartDate, period.EndDate, l.DailyRate, l.OvertimeHourlyRate)
+		d, err := DeriveLineDeductions(ctx, qtx, l.EmployeeID, l.BranchID, period.PeriodMonth, period.StartDate, period.EndDate, l.DailyRate, l.OvertimeHourlyRate)
 		if err != nil {
 			return nil, err
 		}
+		overrides := overridesBy[l.ID.Bytes]
+		for kind := range overrides {
+			calc := LineCuts{Kasbon: l.KasbonDeduction, UnpaidLeave: d.UnpaidLeaveDeduction,
+				HalfDay: d.HalfDayDeduction, AttendanceCut: d.AttendanceCutDeduction}.Get(kind)
+			if kind == AdjustKasbon {
+				continue // kasbon is not re-derived on refresh
+			}
+			if err := qtx.UpdatePayrollLineAdjustmentCalculated(ctx, &db.UpdatePayrollLineAdjustmentCalculatedParams{
+				CalculatedAmount: calc, PayrollLineID: l.ID, Kind: kind,
+			}); err != nil {
+				return nil, err
+			}
+		}
+		cuts := ApplyOverrides(LineCuts{Kasbon: l.KasbonDeduction, UnpaidLeave: d.UnpaidLeaveDeduction,
+			HalfDay: d.HalfDayDeduction, AttendanceCut: d.AttendanceCutDeduction}, overrides)
+		d.UnpaidLeaveDeduction = cuts.UnpaidLeave
+		d.HalfDayDeduction = cuts.HalfDay
+		d.AttendanceCutDeduction = cuts.AttendanceCut
 		g, err := refreshLineGrade(ctx, qtx, l, period, grades, scPools)
 		if err != nil {
 			return nil, err
@@ -277,6 +323,7 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			UnpaidLeaveDeduction:    d.UnpaidLeaveDeduction,
 			HalfDayDeduction:        d.HalfDayDeduction,
 			AttendanceCutDeduction:  d.AttendanceCutDeduction,
+			UnusedLeaveAmount:       d.UnusedLeaveAmount,
 		})
 		net := calc.NetPay
 		res := LineRefreshResult{
@@ -302,6 +349,8 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			l.HalfDayDeduction == d.HalfDayDeduction &&
 			l.AttendanceCutMinutes == int32(d.AttendanceCutMinutes) &&
 			l.AttendanceCutDeduction == d.AttendanceCutDeduction &&
+			l.UnusedLeaveDays == int32(d.UnusedLeaveDays) &&
+			l.UnusedLeaveAmount == d.UnusedLeaveAmount &&
 			l.NetPay == net
 		if !same {
 			if err := qtx.UpdatePayrollLineDeductions(ctx, &db.UpdatePayrollLineDeductionsParams{
@@ -323,6 +372,8 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 				HalfDayDeduction:        d.HalfDayDeduction,
 				AttendanceCutMinutes:    int32(d.AttendanceCutMinutes),
 				AttendanceCutDeduction:  d.AttendanceCutDeduction,
+				UnusedLeaveDays:         int32(d.UnusedLeaveDays),
+				UnusedLeaveAmount:       d.UnusedLeaveAmount,
 				NetPay:                  net,
 				ID:                      l.ID,
 			}); err != nil {

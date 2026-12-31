@@ -78,7 +78,10 @@ export function calcAmounts(line, mult, overtimeDays, overtimeHours, holidayDays
   const bonusTotal = components.filter(c => c.type === 'bonus').reduce((s, c) => s + (Number(c.amount) || 0), 0);
   // daily_allowance is paid in cash, outside gross/net.
   const dailyPaidTotal = components.filter(c => c.type === 'daily_allowance').reduce((s, c) => s + (Number(c.amount) || 0), 0) + holidayAmt;
-  const gross = Number(line.base_salary) + allowTotal + bonusTotal + overtimeAmt + overtimeHourlyAmt;
-  const net = gross - Number(line.component_deduction_total) - Number(line.kasbon_deduction) - Number(line.unpaid_leave_deduction) - Number(line.half_day_deduction || 0) - Number(line.attendance_cut_deduction || 0);
-  return { overtimeAmt, overtimeHourlyAmt, holidayAmt, gross, net, dailyPaidTotal };
+  // Allowance days not taken, paid at base / 26 (service.UnusedLeavePay).
+  const unusedLeaveAmt = Number(line.unused_leave_amount || 0);
+  const gross = Number(line.base_salary) + allowTotal + bonusTotal + overtimeAmt + overtimeHourlyAmt + unusedLeaveAmt;
+  const deductions = Number(line.component_deduction_total) + Number(line.kasbon_deduction) + Number(line.unpaid_leave_deduction) + Number(line.half_day_deduction || 0) + Number(line.attendance_cut_deduction || 0);
+  const net = gross - deductions;
+  return { overtimeAmt, overtimeHourlyAmt, holidayAmt, unusedLeaveAmt, allowTotal, bonusTotal, gross, deductions, net, dailyPaidTotal };
 }

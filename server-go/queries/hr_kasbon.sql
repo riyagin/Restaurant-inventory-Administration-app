@@ -142,3 +142,38 @@ WHERE kasbon_id = $1 AND status = 'pending';
 -- name: CountInstallments :one
 SELECT COUNT(*) FROM kasbon_installments
 WHERE kasbon_id = $1;
+
+-- name: ListFuturePendingInstallmentsForEmployee :many
+-- Pending installments of processed kasbons due after the month, in due order:
+-- where a kasbon cut larger than this month's installments is taken from.
+SELECT ki.id, ki.kasbon_id, ki.due_month, ki.amount, ki.payroll_line_id, ki.status
+FROM kasbon_installments ki
+JOIN kasbons k ON k.id = ki.kasbon_id
+WHERE k.employee_id = sqlc.arg(employee_id)
+  AND k.status = 'processed'
+  AND ki.status = 'pending'
+  AND ki.due_month > sqlc.arg(due_month)
+ORDER BY ki.due_month, ki.id;
+
+-- name: SumOutstandingInstallmentsForEmployee :one
+-- Everything still owed on the employee's processed kasbons.
+SELECT COALESCE(SUM(ki.amount), 0)::bigint
+FROM kasbon_installments ki
+JOIN kasbons k ON k.id = ki.kasbon_id
+WHERE k.employee_id = $1 AND k.status = 'processed' AND ki.status = 'pending';
+
+-- name: AddToKasbonInstallment :exec
+-- Adds an amount to a kasbon's installment for a month, creating it if there is
+-- none (one installment per kasbon per month).
+INSERT INTO kasbon_installments (id, kasbon_id, due_month, amount, payroll_line_id, status)
+VALUES (gen_random_uuid(), sqlc.arg(kasbon_id), sqlc.arg(due_month), sqlc.arg(amount), sqlc.narg(payroll_line_id), sqlc.arg(status))
+ON CONFLICT (kasbon_id, due_month) DO UPDATE
+SET amount = kasbon_installments.amount + EXCLUDED.amount,
+    payroll_line_id = EXCLUDED.payroll_line_id,
+    status = EXCLUDED.status;
+
+-- name: UpdateKasbonInstallmentAmount :exec
+UPDATE kasbon_installments SET amount = sqlc.arg(amount) WHERE id = sqlc.arg(id);
+
+-- name: DeleteKasbonInstallment :exec
+DELETE FROM kasbon_installments WHERE id = $1;

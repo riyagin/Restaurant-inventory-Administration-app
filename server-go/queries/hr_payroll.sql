@@ -111,6 +111,7 @@ SELECT
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction, l.probation_days,
+    l.unused_leave_days, l.unused_leave_amount,
     e.full_name AS employee_name, e.employee_code,
     e.position_id, pos.name AS position_name,
     e.branch_id, b.name AS branch_name
@@ -194,6 +195,8 @@ SET allowance_total          = sqlc.arg(allowance_total),
     half_day_deduction       = sqlc.arg(half_day_deduction),
     attendance_cut_minutes   = sqlc.arg(attendance_cut_minutes),
     attendance_cut_deduction = sqlc.arg(attendance_cut_deduction),
+    unused_leave_days        = sqlc.arg(unused_leave_days),
+    unused_leave_amount      = sqlc.arg(unused_leave_amount),
     net_pay                  = sqlc.arg(net_pay)
 WHERE id = sqlc.arg(id);
 
@@ -284,6 +287,7 @@ SELECT
     l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount,
     l.half_day_hours, l.half_day_deduction,
     l.attendance_cut_minutes, l.attendance_cut_deduction,
+    l.unused_leave_days, l.unused_leave_amount,
     e.full_name AS employee_name, e.employee_code, e.join_date,
     pos.name AS position_name,
     b.name   AS branch_name,
@@ -399,3 +403,54 @@ WHERE ar.employee_id = $1 AND ar.date >= $2 AND ar.date <= $3
   AND ar.status = 'present'
   AND (ar.is_late OR ar.is_early_leave OR ar.is_half_day)
 ORDER BY ar.date;
+
+-- name: SetPayrollLineUnusedLeave :exec
+-- Allowance days not taken, paid out at the daily wage (part of gross pay).
+UPDATE payroll_lines
+SET unused_leave_days = sqlc.arg(unused_leave_days), unused_leave_amount = sqlc.arg(unused_leave_amount)
+WHERE id = sqlc.arg(id);
+
+-- name: SetPayrollLineCuts :one
+-- The cuts in force after a reviewer override, with the net pay they give.
+UPDATE payroll_lines
+SET kasbon_deduction         = sqlc.arg(kasbon_deduction),
+    unpaid_leave_deduction   = sqlc.arg(unpaid_leave_deduction),
+    half_day_deduction       = sqlc.arg(half_day_deduction),
+    attendance_cut_deduction = sqlc.arg(attendance_cut_deduction),
+    net_pay                  = sqlc.arg(net_pay)
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- name: ListPayrollLineAdjustments :many
+SELECT a.*, COALESCE(u.username, '')::text AS updated_by_name
+FROM payroll_line_adjustments a
+LEFT JOIN users u ON u.id = a.updated_by
+WHERE a.payroll_line_id = $1
+ORDER BY a.kind;
+
+-- name: ListPayrollLineAdjustmentsForPeriod :many
+SELECT a.*
+FROM payroll_line_adjustments a
+JOIN payroll_lines l ON l.id = a.payroll_line_id
+WHERE l.payroll_period_id = $1;
+
+-- name: UpsertPayrollLineAdjustment :one
+INSERT INTO payroll_line_adjustments (payroll_line_id, kind, calculated_amount, amount, note, updated_by, updated_at)
+VALUES (sqlc.arg(payroll_line_id), sqlc.arg(kind), sqlc.arg(calculated_amount), sqlc.arg(amount), sqlc.arg(note), sqlc.narg(updated_by), now())
+ON CONFLICT (payroll_line_id, kind) DO UPDATE
+SET calculated_amount = EXCLUDED.calculated_amount,
+    amount            = EXCLUDED.amount,
+    note              = EXCLUDED.note,
+    updated_by        = EXCLUDED.updated_by,
+    updated_at        = now()
+RETURNING *;
+
+-- name: UpdatePayrollLineAdjustmentCalculated :exec
+-- "Perbarui Potongan" re-derived the cut; the override stays in force.
+UPDATE payroll_line_adjustments
+SET calculated_amount = sqlc.arg(calculated_amount)
+WHERE payroll_line_id = sqlc.arg(payroll_line_id) AND kind = sqlc.arg(kind);
+
+-- name: DeletePayrollLineAdjustment :exec
+DELETE FROM payroll_line_adjustments
+WHERE payroll_line_id = sqlc.arg(payroll_line_id) AND kind = sqlc.arg(kind);

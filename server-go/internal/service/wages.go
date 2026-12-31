@@ -91,6 +91,8 @@ func CreateWageVersion(ctx context.Context, qtx *db.Queries, p CreateWageVersion
 		}
 	}
 
+	// The daily wage is always base / 26, whatever the caller sent.
+	p.WorkingDays = StandardWorkingDays
 	dailyRate := ComputeDailyRate(p.BaseSalary, p.WorkingDays)
 
 	ws, err := qtx.CreateWageStructure(ctx, &db.CreateWageStructureParams{

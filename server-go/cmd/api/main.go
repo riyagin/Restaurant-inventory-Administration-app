@@ -932,6 +932,8 @@ func main() {
 			r.Get("/api/hr/payroll/lines/{id}/review", payrollHandler.GetLineReview)
 			r.Post("/api/hr/payroll/lines/{id}/review", payrollHandler.ReviewLine)
 			r.Post("/api/hr/payroll/lines/{id}/unreview", payrollHandler.UnreviewLine)
+			r.Put("/api/hr/payroll/lines/{id}/adjustments/{kind}", payrollHandler.SetLineAdjustment)
+			r.Delete("/api/hr/payroll/lines/{id}/adjustments/{kind}", payrollHandler.ClearLineAdjustment)
 			r.Get("/api/hr/payroll/lines/{id}/attendance-cuts", payrollHandler.GetLineAttendanceCuts)
 			r.Post("/api/hr/payroll/attendance-cut/simulate", payrollHandler.SimulateAttendanceCut)
 

@@ -344,19 +344,10 @@ func ParseHRImportRows(filename string, headerRow []string, dataRows [][]string,
 			addErr("Gaji pokok harus berupa angka bulat non-negatif (rupiah)")
 		}
 
-		// ── working_days_per_month (1..31, required) ──
-		rawWD := get(cells, 14)
-		if rawWD == "" {
-			addErr("Hari kerja per bulan wajib diisi")
-		} else if wd, err := strconv.Atoi(strings.TrimSpace(rawWD)); err == nil {
-			if wd < 1 || wd > 31 {
-				addErr("Hari kerja per bulan harus antara 1 dan 31")
-			} else {
-				row.WorkingDaysPerMonth = int32(wd)
-			}
-		} else {
-			addErr("Hari kerja per bulan harus berupa angka")
-		}
+		// ── working_days_per_month: the column is kept for the template's
+		// layout but ignored — the daily wage is always base / 26.
+		_ = get(cells, 14)
+		row.WorkingDaysPerMonth = StandardWorkingDays
 
 		// ── Component amounts (whole rupiah, NO ×100) ──
 		for ci, comp := range componentCols {
@@ -468,7 +459,8 @@ func wageDataChanged(existing *ExistingEmployeeSnapshot, row HRImportRow) bool {
 	if !existing.HasWage {
 		return true
 	}
-	if existing.CurrentBaseSalary != row.BaseSalary || existing.CurrentWorkingDays != row.WorkingDaysPerMonth {
+	// Working days are always 26 (service/payroll_rules.go), so only the salary counts.
+	if existing.CurrentBaseSalary != row.BaseSalary {
 		return true
 	}
 	rowComps := make(map[string]int64, len(row.Components))

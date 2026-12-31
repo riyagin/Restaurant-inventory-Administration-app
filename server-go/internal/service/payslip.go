@@ -49,9 +49,8 @@ type PayslipData struct {
 
 	// DailyPaid lists wage components disbursed manually day by day during the period
 	// (type 'daily_allowance', e.g. uang makan handed out in cash). They are shown for
-	// the employee's information only and are NOT part of TotalEarnings / NetPay, so
-	// they are listed in PENDAPATAN marked "*", and the net box shows the
-	// grand total (with them) and the transfer (without them).
+	// the employee's information only, in their own block under the net pay, and are
+	// never part of PENDAPATAN, TotalEarnings or NetPay.
 	DailyPaid []PayslipLineItem
 
 	// Totals.
@@ -261,14 +260,12 @@ func drawPayslipPanel(pdf *fpdf.Fpdf, d PayslipData, originX float64) float64 {
 	pdf.SetX(left + colW + 2)
 	pdf.CellFormat(colW-2, 5.5, "POTONGAN", "B", 1, "L", false, 0, "")
 
-	// Daily payouts (uang makan) are earnings too: they sit in PENDAPATAN,
-	// marked "*", and count in Total Pendapatan. Only the transfer leaves them
-	// out — the net box below shows both figures.
-	earnRows := append([]PayslipLineItem(nil), d.Earnings...)
+	// Daily payouts (uang makan) are not payroll: they are listed on their own
+	// under the net pay, for information, and stay out of every total.
+	earnRows := d.Earnings
 	var dailyTotal int64
 	for _, it := range d.DailyPaid {
 		dailyTotal += it.Amount
-		earnRows = append(earnRows, PayslipLineItem{Label: it.Label + " *", Amount: it.Amount})
 	}
 
 	pdf.SetFont("Arial", "", 7)
@@ -300,52 +297,43 @@ func drawPayslipPanel(pdf *fpdf.Fpdf, d PayslipData, originX float64) float64 {
 	pdf.SetFont("Arial", "B", 7.5)
 	pdf.SetX(left)
 	pdf.CellFormat(colW-2-amtW, 5.5, "Total Pendapatan", "T", 0, "L", false, 0, "")
-	pdf.CellFormat(amtW, 5.5, formatRupiah(d.TotalEarnings+dailyTotal), "T", 0, "R", false, 0, "")
+	pdf.CellFormat(amtW, 5.5, formatRupiah(d.TotalEarnings), "T", 0, "R", false, 0, "")
 	pdf.SetX(left + colW + 2)
 	pdf.CellFormat(colW-2-amtW, 5.5, "Total Potongan", "T", 0, "L", false, 0, "")
 	pdf.CellFormat(amtW, 5.5, formatRupiah(d.TotalDeduction), "T", 1, "R", false, 0, "")
 	pdf.Ln(3)
 
 	// ── Net pay box ────────────────────────────────────────────────────────────
-	// Without daily payouts the box is the transfer alone. With them it shows
-	// the grand total (everything the month paid), what was already handed out
-	// daily, and the transfer — the amount the bank sends.
 	pdf.SetFillColor(240, 243, 247)
-	if dailyTotal > 0 {
-		grand := d.NetPay + dailyTotal
-		pdf.SetX(left)
-		pdf.SetFont("Arial", "B", 8.5)
-		pdf.CellFormat(contentW-amtW-6, 6, tr("TOTAL GAJI (termasuk dibayar harian)"), "LT", 0, "L", true, 0, "")
-		pdf.CellFormat(amtW+6, 6, formatRupiah(grand), "TR", 1, "R", true, 0, "")
-		pdf.SetX(left)
-		pdf.SetFont("Arial", "", 7.5)
-		pdf.CellFormat(contentW-amtW-6, 4.5, tr("Sudah dibayar tunai harian *"), "L", 0, "L", true, 0, "")
-		pdf.CellFormat(amtW+6, 4.5, "- "+formatRupiah(dailyTotal), "R", 1, "R", true, 0, "")
-		pdf.SetX(left)
-		pdf.SetFont("Arial", "B", 9.5)
-		pdf.CellFormat(contentW-amtW-6, 7, tr("GAJI BERSIH DITRANSFER"), "LTB", 0, "L", true, 0, "")
-		pdf.CellFormat(amtW+6, 7, formatRupiah(d.NetPay), "TRB", 1, "R", true, 0, "")
-	} else {
-		pdf.SetX(left)
-		pdf.SetFont("Arial", "B", 9.5)
-		pdf.CellFormat(contentW, 7.5, tr("GAJI BERSIH: "+formatRupiah(d.NetPay)), "1", 1, "C", true, 0, "")
-	}
+	pdf.SetX(left)
+	pdf.SetFont("Arial", "B", 9.5)
+	pdf.CellFormat(contentW, 7.5, tr("GAJI BERSIH: "+formatRupiah(d.NetPay)), "1", 1, "C", true, 0, "")
 	pdf.SetX(left)
 	pdf.SetFont("Arial", "I", 7)
 	terbilang := Terbilang(d.NetPay) + " rupiah"
-	label := "Terbilang: "
-	if dailyTotal > 0 {
-		label = "Terbilang (ditransfer): "
-	}
-	pdf.MultiCell(contentW, 3.6, tr(label+capitalizeFirst(terbilang)), "", "C", false)
-	if dailyTotal > 0 {
+	pdf.MultiCell(contentW, 3.6, tr("Terbilang: "+capitalizeFirst(terbilang)), "", "C", false)
+	pdf.Ln(1.5)
+
+	// ── Paid daily in cash (information only) ─────────────────────────────────
+	if len(d.DailyPaid) > 0 {
 		pdf.SetX(left)
-		pdf.SetFont("Arial", "I", 6.5)
-		pdf.SetTextColor(110, 110, 110)
-		pdf.MultiCell(contentW, 3.2, tr("* Dibayar tunai setiap hari kerja selama periode, tidak ikut ditransfer."), "", "C", false)
-		pdf.SetTextColor(0, 0, 0)
+		pdf.SetFont("Arial", "B", 7.5)
+		pdf.CellFormat(contentW, 4.8, tr("INFORMASI — DIBAYAR TUNAI HARIAN (tidak termasuk gaji)"), "B", 1, "L", false, 0, "")
+		pdf.SetFont("Arial", "", 7)
+		for _, it := range d.DailyPaid {
+			pdf.SetX(left)
+			pdf.CellFormat(contentW-amtW, 4.2, tr(fitText(pdf, it.Label, contentW-amtW-1)), "", 0, "L", false, 0, "")
+			pdf.CellFormat(amtW, 4.2, formatRupiah(it.Amount), "", 1, "R", false, 0, "")
+		}
+		if len(d.DailyPaid) > 1 {
+			pdf.SetX(left)
+			pdf.SetFont("Arial", "B", 7)
+			pdf.CellFormat(contentW-amtW, 4.2, tr("Total dibayar tunai"), "T", 0, "L", false, 0, "")
+			pdf.CellFormat(amtW, 4.2, formatRupiah(dailyTotal), "T", 1, "R", false, 0, "")
+		}
+		pdf.Ln(1)
 	}
-	pdf.Ln(2.5)
+	pdf.Ln(1)
 
 	// ── Kasbon (what is repaid and what is still owed) ────────────────────────
 	if len(d.Kasbons) > 0 {

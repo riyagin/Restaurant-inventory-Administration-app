@@ -175,7 +175,7 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
 
   const dailyRatePreview = () => {
     const base = Number(form.base_salary || 0);
-    const wd = Number(form.working_days_per_month || 0);
+    const wd = 26;
     if (!wd || wd < 1) return 0;
     return Math.round(base / wd);
   };
@@ -193,7 +193,7 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
     e.preventDefault();
     setError('');
     if (form.base_salary === '' || Number(form.base_salary) < 0) { setError('Gaji pokok wajib diisi'); return; }
-    const wd = Number(form.working_days_per_month);
+    const wd = 26;
     if (!wd || wd < 1 || wd > 31) { setError('Hari kerja per bulan harus antara 1 dan 31'); return; }
     if (!form.effective_date) { setError('Tanggal berlaku wajib diisi'); return; }
     for (const p of picked) {
@@ -340,7 +340,7 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
                 </div>
                 <div className="form-group">
                   <label>Hari Kerja / Bulan</label>
-                  <input type="number" min="1" max="31" value={form.working_days_per_month} onChange={e => setForm(f => ({ ...f, working_days_per_month: e.target.value }))} />
+                  <input type="number" value={26} disabled title="Upah harian selalu gaji pokok ÷ 26" />
                 </div>
                 <div className="form-group">
                   <label>Tanggal Berlaku</label>

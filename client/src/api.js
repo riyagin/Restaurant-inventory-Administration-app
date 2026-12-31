@@ -771,6 +771,9 @@ export const getPayrollLines     = (id, params) => api.get(`/hr/payroll/periods/
 export const getPayrollLineReview = (lineId) => api.get(`/hr/payroll/lines/${lineId}/review`);
 export const reviewPayrollLine   = (lineId, data) => api.post(`/hr/payroll/lines/${lineId}/review`, data);
 export const unreviewPayrollLine = (lineId) => api.post(`/hr/payroll/lines/${lineId}/unreview`);
+// Override one cut of a line (kind: kasbon | unpaid_leave | half_day | attendance_cut), or restore it.
+export const setPayrollLineAdjustment   = (lineId, kind, data) => api.put(`/hr/payroll/lines/${lineId}/adjustments/${kind}`, data);
+export const clearPayrollLineAdjustment = (lineId, kind) => api.delete(`/hr/payroll/lines/${lineId}/adjustments/${kind}`);
 export const getPayrollLineAttendanceCuts = (lineId) => api.get(`/hr/payroll/lines/${lineId}/attendance-cuts`);
 export const simulateAttendanceCut = (data) => api.post('/hr/payroll/attendance-cut/simulate', data);
 export const regeneratePayrollLine = (id, employeeId) => api.post(`/hr/payroll/periods/${id}/regenerate-line/${employeeId}`);

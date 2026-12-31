@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getPayrollLineReview, reviewPayrollLine, unreviewPayrollLine } from '../../../api';
 import { fmtIDR } from '../../../format';
 import { GradeBadge, ScoreBadge } from './Badges';
+import { DeductionsPanel } from './DeductionsPanel';
 import { calcAmounts, fmtDate, numVal } from './shared';
 
 export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
@@ -34,6 +35,13 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
       }
     })();
   }, [lineId]);
+
+  // After a cut is overridden: take the server's line and adjustments, keep
+  // whatever the reviewer has typed into the other inputs.
+  const reloadCuts = async () => {
+    const { data: d } = await getPayrollLineReview(lineId);
+    setData(d);
+  };
 
   const live = calcAmounts(data?.line, data?.multipliers, overtimeDays, overtimeHours, holidayDays, components);
 
@@ -104,6 +112,11 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                         <li key={h.id}>{fmtDate(h.date)} — {h.name}</li>
                       ))}
                     </ul>
+                    <div style={{ marginTop: 6, color: '#7a5200' }}>
+                      Gaji hari itu dibayar seperti hari biasa (tanpa tambahan). Uang makan dibayar <strong>2×</strong>
+                      {numVal(line.public_holiday_rate) > 0 && <> — tambahan {fmtIDR(line.public_holiday_rate)}/hari, total {fmtIDR(live?.holidayAmt || 0)}</>}
+                      , diberikan tunai dan tidak masuk gaji bulanan.
+                    </div>
                   </div>
                 )}
               </section>
@@ -130,18 +143,7 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                 )}
               </section>
 
-              <section style={{ marginBottom: 16 }}>
-                <h3 style={{ fontSize: 14, color: '#667', margin: '0 0 6px' }}>Cicilan Kasbon Jatuh Tempo</h3>
-                {(data.installments || []).length === 0 ? (
-                  <div style={{ fontSize: 13, color: '#889' }}>Tidak ada cicilan.</div>
-                ) : (
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
-                    {data.installments.map((i) => (
-                      <li key={i.id}>{fmtDate(i.due_month)} — {fmtIDR(i.amount)}</li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+              <DeductionsPanel data={data} editable={editable} onChanged={reloadCuts} />
 
               <section style={{ marginBottom: 16 }}>
                 <h3 style={{ fontSize: 14, color: '#667', margin: '0 0 6px' }}>Permintaan Lembur</h3>
@@ -243,9 +245,9 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
 
                 {dailyComps.length > 0 && (
                   <>
-                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>Dibayar Harian (Tunai)</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>Uang Makan — Dibayar Harian (Tunai)</div>
                     <p style={{ fontSize: 11, color: '#9aa', margin: '0 0 6px' }}>
-                      Sudah dibagikan tunai setiap hari di luar transfer gaji. Tidak menambah gaji bruto/bersih — hanya tampil di slip gaji.
+                      Sudah dibagikan tunai setiap hari. Tidak termasuk gaji bulanan, laporan, maupun ekspor — hanya ditampilkan sebagai informasi.
                     </p>
                     {dailyComps.map((c) => (
                       <div key={c.id} style={{ marginBottom: 8 }}>
@@ -271,41 +273,44 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
             <div style={{ background: '#f6f7fa', borderRadius: 8, padding: '10px 12px', marginBottom: 10, fontSize: 14 }}>
               {live && (
                 <div style={{ fontSize: 12, color: '#889', marginBottom: 6, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Gaji Pokok</span><span>{fmtIDR(line.base_salary)}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Gaji Pokok (sebulan penuh)</span><span>{fmtIDR(line.base_salary)}</span></div>
+                  {live.allowTotal > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Tunjangan</span><span>{fmtIDR(live.allowTotal)}</span></div>}
+                  {live.bonusTotal > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Bonus</span><span>{fmtIDR(live.bonusTotal)}</span></div>}
                   {live.overtimeAmt > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Lembur Harian</span><span>{fmtIDR(live.overtimeAmt)}</span></div>}
                   {live.overtimeHourlyAmt > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Lembur Jam</span><span>{fmtIDR(live.overtimeHourlyAmt)}</span></div>}
+                  {live.unusedLeaveAmt > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Jatah libur tidak diambil ({numVal(line.unused_leave_days)} hari × {fmtIDR(line.daily_rate)})</span>
+                      <span>{fmtIDR(live.unusedLeaveAmt)}</span>
+                    </div>
+                  )}
                 </div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: live ? '1px solid #e0e3ea' : 'none', paddingTop: live ? 6 : 0 }}>
                 <span>Gaji Bruto</span>
                 <strong>{fmtIDR(live ? live.gross : line.gross_pay)}</strong>
               </div>
-              {numVal(line.half_day_deduction) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, color: '#c5221f', fontSize: 12 }}>
-                  <span>Potongan Setengah Hari ({Number(line.half_day_hours || 0).toLocaleString('id-ID', { maximumFractionDigits: 2 })} jam)</span>
-                  <span>−{fmtIDR(line.half_day_deduction)}</span>
-                </div>
-              )}
-              {numVal(line.attendance_cut_deduction) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, color: '#c5221f', fontSize: 12 }}>
-                  <span>Potongan Telat / Pulang Awal ({(Number(line.attendance_cut_minutes || 0) / 60).toLocaleString('id-ID', { maximumFractionDigits: 2 })} jam)</span>
-                  <span>−{fmtIDR(line.attendance_cut_deduction)}</span>
-                </div>
-              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, color: '#c5221f', fontSize: 13 }}>
+                <span>Total Potongan</span>
+                <span>−{fmtIDR(live ? live.deductions : numVal(line.gross_pay) - numVal(line.net_pay))}</span>
+              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2 }}>
-                <span>Gaji Bersih</span>
+                <span>Gaji Bersih (ditransfer)</span>
                 <strong style={{ color: '#1e7e34', fontSize: 15 }}>{fmtIDR(live ? live.net : line.net_pay)}</strong>
               </div>
+              <div style={{ fontSize: 11, color: '#9aa', marginTop: 2 }}>Upah harian {fmtIDR(line.daily_rate)} = gaji pokok ÷ {data?.standard_days || 26}.</div>
               {live && live.dailyPaidTotal > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 12, color: '#889' }}>
-                  <span>Dibayar harian tunai (di luar transfer)</span>
-                  <span>{fmtIDR(live.dailyPaidTotal)}</span>
-                </div>
-              )}
-              {live && live.holidayAmt > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, fontSize: 12, color: '#889' }}>
-                  <span>— termasuk tambahan uang makan Libur Nasional ({Number(holidayDays) || 0} hari)</span>
-                  <span>{fmtIDR(live.holidayAmt)}</span>
+                <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px dashed #d6d9e2', fontSize: 12, color: '#889' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>Informasi: uang makan tunai harian (tidak termasuk gaji)</span>
+                    <span>{fmtIDR(live.dailyPaidTotal)}</span>
+                  </div>
+                  {live.holidayAmt > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>— termasuk tambahan Libur Nasional, uang makan 2× ({Number(holidayDays) || 0} hari)</span>
+                      <span>{fmtIDR(live.holidayAmt)}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

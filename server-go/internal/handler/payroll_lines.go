@@ -174,6 +174,14 @@ func (h *PayrollHandler) GetLineReview(w http.ResponseWriter, r *http.Request) {
 		grade = g
 	}
 
+	// Reviewer overrides of the cuts, and what the employee still owes on
+	// kasbon (the ceiling of a kasbon override).
+	adjustments, _ := h.queries.ListPayrollLineAdjustments(ctx, pgID)
+	if adjustments == nil {
+		adjustments = []*db.ListPayrollLineAdjustmentsRow{}
+	}
+	kasbonOutstanding, _ := h.queries.SumOutstandingInstallmentsForEmployee(ctx, line.EmployeeID)
+
 	respondJSON(w, http.StatusOK, map[string]any{
 		"line":              line,
 		"grade":             grade,
@@ -184,6 +192,9 @@ func (h *PayrollHandler) GetLineReview(w http.ResponseWriter, r *http.Request) {
 		"holidays_worked":   holidaysWorked,
 		"overtime_requests": overtimeRequests,
 		"multipliers":       map[string]float64{"overtime": mult.Overtime, "holiday": mult.Holiday},
+		"adjustments":        adjustments,
+		"kasbon_outstanding": kasbonOutstanding,
+		"standard_days":      service.StandardWorkingDays,
 	})
 }
 
@@ -594,7 +605,9 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	} else {
 		sched = service.DefaultSchedule()
 	}
-	hourlyRate := service.HourlyRateFromDaily(ws.DailyRate, sched)
+	// Every day added or cut is base / 26 (service/payroll_rules.go).
+	dailyRate := service.DailyRateFromBase(ws.BaseSalary)
+	hourlyRate := service.HourlyRateFromDaily(dailyRate, sched)
 
 	components, err := qtx.ListEmployeeWageComponents(ctx, ws.ID)
 	if err != nil {
@@ -692,12 +705,12 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	baseSalary := service.ProratedBaseSalary(ws.BaseSalary, pw)
 	cutFrom := pw.PaidFrom
 
-	unpaidDays, unpaidDeduction, err := service.LeavePayCut(ctx, qtx, empID, cutFrom, end, ws.DailyRate)
+	unpaidDays, unpaidDeduction, err := service.LeavePayCut(ctx, qtx, empID, cutFrom, end, dailyRate)
 	if err != nil {
 		return err
 	}
 	// Uncovered Alpha joins the unpaid-leave figures, as in service.GenerateLines.
-	alphaDays, alphaDeduction, err := service.AlphaPayCut(ctx, qtx, empID, cutFrom, end, ws.DailyRate)
+	alphaDays, alphaDeduction, err := service.AlphaPayCut(ctx, qtx, empID, cutFrom, end, dailyRate)
 	if err != nil {
 		return err
 	}
@@ -709,14 +722,19 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		return err
 	}
 
-	cut, err := service.AttendanceCutsForPeriod(ctx, qtx, empID, cutFrom, end, ws.DailyRate, sched)
+	cut, err := service.AttendanceCutsForPeriod(ctx, qtx, empID, cutFrom, end, dailyRate, sched)
+	if err != nil {
+		return err
+	}
+
+	unusedDays, unusedAmount, err := service.UnusedLeavePay(ctx, qtx, empID, periodMonth, start, pw, dailyRate)
 	if err != nil {
 		return err
 	}
 
 	calc := service.CalcLine(service.CalcLineInput{
 		BaseSalary:              baseSalary,
-		DailyRate:               ws.DailyRate,
+		DailyRate:               dailyRate,
 		OvertimeDays:            0,
 		OvertimeHours:           overtimeHours,
 		OvertimeHourlyRate:      hourlyRate,
@@ -731,6 +749,7 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		UnpaidLeaveDeduction:    unpaidDeduction,
 		HalfDayDeduction:        halfDayDeduction,
 		AttendanceCutDeduction:  cut.Amount,
+		UnusedLeaveAmount:       unusedAmount,
 	})
 
 	line, err := qtx.CreatePayrollLine(ctx, &db.CreatePayrollLineParams{
@@ -738,7 +757,7 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		EmployeeID:              empID,
 		WageStructureID:         ws.ID,
 		BaseSalary:              baseSalary,
-		DailyRate:               ws.DailyRate,
+		DailyRate:               dailyRate,
 		OvertimeDays:            service.NumericFromFloat(0),
 		PublicHolidayDays:       service.NumericFromFloat(float64(holidayCount)),
 		OvertimeAmount:          calc.OvertimeAmount,
@@ -778,6 +797,11 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 	}
 	if err := qtx.SetPayrollLineHolidayRate(ctx, &db.SetPayrollLineHolidayRateParams{
 		ID: line.ID, PublicHolidayRate: holidayRate,
+	}); err != nil {
+		return err
+	}
+	if err := qtx.SetPayrollLineUnusedLeave(ctx, &db.SetPayrollLineUnusedLeaveParams{
+		ID: line.ID, UnusedLeaveDays: int32(unusedDays), UnusedLeaveAmount: unusedAmount,
 	}); err != nil {
 		return err
 	}
