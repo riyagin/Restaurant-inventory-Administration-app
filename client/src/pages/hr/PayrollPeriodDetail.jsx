@@ -247,13 +247,26 @@ export default function PayrollPeriodDetail() {
       // day: it is listed after the check, for information, and is NOT part of
       // any salary figure or of the bank transfer.
       {
+        // Identity + bank account columns, then the money columns. Column
+        // letters are derived from positions, so the formulas follow any
+        // column added here.
+        const idHead = ['No.', 'Nama', 'Kode', 'Cabang', 'Bank', 'No. Rekening', 'Nama Pemilik Rekening'];
+        const earnHead = ['Gaji Pokok', 'Tunjangan', 'Bonus', 'Lembur', 'Jatah Libur Tidak Diambil'];
+        const cutHead = ['Kasbon', 'Libur/Alpha', 'Setengah Hari', 'Telat/Pulang Awal', 'Potongan Komponen'];
         const head = [
-          'No.', 'Nama', 'Kode', 'Cabang',
-          'Gaji Pokok', 'Tunjangan', 'Bonus', 'Lembur', 'Jatah Libur Tidak Diambil', 'Gaji Bruto',
-          'Kasbon', 'Libur/Alpha', 'Setengah Hari', 'Telat/Pulang Awal', 'Potongan Komponen', 'Total Potongan',
+          ...idHead, ...earnHead, 'Gaji Bruto', ...cutHead, 'Total Potongan',
           'Gaji Bersih (Ditransfer)', 'Gaji Bersih Sistem', 'Selisih',
           '', 'Uang Makan Tunai (info, tidak termasuk)', 'Tambahan Uang Makan Libur Nasional (info)',
         ];
+        const col = (i) => XLSX.utils.encode_col(i);
+        const E0 = idHead.length;            // first earning
+        const GROSS = E0 + earnHead.length;  // Gaji Bruto
+        const C0 = GROSS + 1;                // first cut
+        const CUT = C0 + cutHead.length;     // Total Potongan
+        const NET = CUT + 1, SYS = NET + 1, DIFF = SYS + 1;
+        const MEAL = DIFF + 2, HOLI = MEAL + 1;
+        const moneyCols = [...Array(DIFF - E0 + 1).keys()].map((k) => E0 + k).concat([MEAL, HOLI]);
+
         const first = 5; // first data row (1-based): title, note, blank, header
         const aoa = [
           [`Rincian Gaji — ${monthLabel}`],
@@ -263,9 +276,10 @@ export default function PayrollPeriodDetail() {
         ];
         // A formula cell must carry its value too, or it is dropped on write.
         const fx = (f, v) => ({ t: 'n', f, v });
-        const totals = Array(22).fill(0);
+        const totals = Array(head.length).fill(0);
         rows.forEach((l, i) => {
           const r = first + i;
+          const emp = bankMap[l.employee_id] || {};
           const earn = [numVal(l.base_salary), numVal(l.allowance_total), numVal(l.bonus_total),
             numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount), numVal(l.unused_leave_amount)];
           const cuts = [numVal(l.kasbon_deduction), numVal(l.unpaid_leave_deduction), numVal(l.half_day_deduction),
@@ -273,26 +287,32 @@ export default function PayrollPeriodDetail() {
           const gross = earn.reduce((a, b) => a + b, 0);
           const cut = cuts.reduce((a, b) => a + b, 0);
           const net = gross - cut;
-          const vals = [...earn, gross, ...cuts, cut, net, numVal(l.net_pay), net - numVal(l.net_pay)];
-          vals.forEach((v, j) => { totals[4 + j] += v; });
-          totals[20] += numVal(l.daily_allowance_total);
-          totals[21] += numVal(l.public_holiday_amount);
-          aoa.push([
+          const row = [
             i + 1, l.employee_name, l.employee_code || '', l.branch_name || '',
-            ...earn, fx(`SUM(E${r}:I${r})`, gross),
-            ...cuts, fx(`SUM(K${r}:O${r})`, cut),
-            fx(`J${r}-P${r}`, net), numVal(l.net_pay), fx(`Q${r}-R${r}`, net - numVal(l.net_pay)),
+            emp.bank_name || '',
+            // Text, so leading zeros survive; flagged when missing.
+            { t: 's', v: emp.bank_account_number || 'PERIKSA: rekening kosong' },
+            emp.bank_account_holder || l.employee_name,
+            ...earn, fx(`SUM(${col(E0)}${r}:${col(GROSS - 1)}${r})`, gross),
+            ...cuts, fx(`SUM(${col(C0)}${r}:${col(CUT - 1)}${r})`, cut),
+            fx(`${col(GROSS)}${r}-${col(CUT)}${r}`, net), numVal(l.net_pay),
+            fx(`${col(NET)}${r}-${col(SYS)}${r}`, net - numVal(l.net_pay)),
             '', numVal(l.daily_allowance_total), numVal(l.public_holiday_amount),
-          ]);
+          ];
+          for (const c of moneyCols) totals[c] += typeof row[c] === 'object' ? row[c].v : row[c];
+          aoa.push(row);
         });
         const last = first + rows.length - 1;
-        const COLS = 'ABCDEFGHIJKLMNOPQRSTUV';
-        const sumCol = (c) => fx(`SUM(${c}${first}:${c}${last})`, totals[COLS.indexOf(c)]);
-        aoa.push(['', 'TOTAL', '', '', ...'EFGHIJKLMNOPQRS'.split('').map(sumCol), '', sumCol('U'), sumCol('V')]);
+        const totalRow = Array(head.length).fill('');
+        totalRow[1] = 'TOTAL';
+        for (const c of moneyCols) totalRow[c] = fx(`SUM(${col(c)}${first}:${col(c)}${last})`, totals[c]);
+        aoa.push(totalRow);
         const ws = XLSX.utils.aoa_to_sheet(aoa);
-        ws['!cols'] = [{ wch: 5 }, { wch: 26 }, { wch: 10 }, { wch: 16 }, ...Array(15).fill({ wch: 15 }), { wch: 3 }, { wch: 20 }, { wch: 20 }];
-        ws['!merges'] = [{ s: { r: 1, c: 0 }, e: { r: 1, c: 18 } }];
-        applyNum(ws, [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21]);
+        ws['!cols'] = head.map((_, c) => ({
+          wch: c === 0 ? 5 : c === 1 || c === 6 ? 26 : c === 2 ? 10 : c < E0 ? 18 : c === DIFF + 1 ? 3 : c >= MEAL ? 20 : 15,
+        }));
+        ws['!merges'] = [{ s: { r: 1, c: 0 }, e: { r: 1, c: DIFF } }];
+        applyNum(ws, moneyCols);
         boldRow(ws, 3); boldRow(ws, aoa.length - 1);
         XLSX.utils.book_append_sheet(wb, ws, 'Rincian Gaji');
       }
