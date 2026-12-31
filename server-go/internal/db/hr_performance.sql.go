@@ -36,6 +36,48 @@ func (q *Queries) CountAbsentDaysBeforeInPeriod(ctx context.Context, arg *CountA
 	return count, err
 }
 
+const countAttendanceByStatusInPeriod = `-- name: CountAttendanceByStatusInPeriod :many
+SELECT status, COUNT(*)::int AS days
+FROM attendance_records
+WHERE employee_id = $1
+  AND date >= $2
+  AND date < $3
+GROUP BY status
+`
+
+type CountAttendanceByStatusInPeriodParams struct {
+	EmployeeID pgtype.UUID `json:"employee_id"`
+	FromDate   pgtype.Date `json:"from_date"`
+	ToDate     pgtype.Date `json:"to_date"`
+}
+
+type CountAttendanceByStatusInPeriodRow struct {
+	Status string `json:"status"`
+	Days   int32  `json:"days"`
+}
+
+// The employee's attendance days in the points period, per status — shown beside
+// the deductions so a score can be read against the days it was judged on.
+func (q *Queries) CountAttendanceByStatusInPeriod(ctx context.Context, arg *CountAttendanceByStatusInPeriodParams) ([]*CountAttendanceByStatusInPeriodRow, error) {
+	rows, err := q.db.Query(ctx, countAttendanceByStatusInPeriod, arg.EmployeeID, arg.FromDate, arg.ToDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*CountAttendanceByStatusInPeriodRow
+	for rows.Next() {
+		var i CountAttendanceByStatusInPeriodRow
+		if err := rows.Scan(&i.Status, &i.Days); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countConsecutiveAbsentDays = `-- name: CountConsecutiveAbsentDays :one
 SELECT COUNT(*)
 FROM (
@@ -458,6 +500,39 @@ func (q *Queries) ListAttendanceRecordsForDate(ctx context.Context, date pgtype.
 	return items, nil
 }
 
+const listEmployeesWithAutoViolationsInRange = `-- name: ListEmployeesWithAutoViolationsInRange :many
+SELECT DISTINCT employee_id
+FROM performance_violations
+WHERE source = 'auto'
+  AND date >= $1
+  AND date <= $2
+`
+
+type ListEmployeesWithAutoViolationsInRangeParams struct {
+	FromDate pgtype.Date `json:"from_date"`
+	ToDate   pgtype.Date `json:"to_date"`
+}
+
+func (q *Queries) ListEmployeesWithAutoViolationsInRange(ctx context.Context, arg *ListEmployeesWithAutoViolationsInRangeParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listEmployeesWithAutoViolationsInRange, arg.FromDate, arg.ToDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var employee_id pgtype.UUID
+		if err := rows.Scan(&employee_id); err != nil {
+			return nil, err
+		}
+		items = append(items, employee_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPerformancePolicies = `-- name: ListPerformancePolicies :many
 
 SELECT id, name, rule_type, threshold_minutes, points, max_occurrences_per_month, is_active, created_at
@@ -498,9 +573,26 @@ func (q *Queries) ListPerformancePolicies(ctx context.Context) ([]*PerformancePo
 const listViolationsForEmployeePeriod = `-- name: ListViolationsForEmployeePeriod :many
 SELECT v.id, v.employee_id, v.policy_id, v.attendance_record_id, v.date, v.points,
        v.source, v.note, v.created_by, v.created_at,
-       p.name AS policy_name, p.rule_type AS rule_type
+       p.name AS policy_name, p.rule_type AS rule_type,
+       COALESCE(ar.status, '')::text AS attendance_status,
+       COALESCE(ar.late_minutes, 0)::int AS late_minutes,
+       COALESCE(ar.early_leave_minutes, 0)::int AS early_leave_minutes,
+       (CASE
+          WHEN v.source <> 'auto' THEN true
+          WHEN ar.id IS NULL THEN false
+          WHEN p.rule_type IN ('absent_no_leave', 'consecutive_absent') THEN ar.status = 'absent'
+          WHEN p.rule_type = 'late' THEN ar.is_late AND NOT ar.is_half_day
+          WHEN p.rule_type = 'early_leave' THEN ar.is_early_leave AND NOT ar.is_half_day
+          WHEN p.rule_type = 'missing_checkout' THEN ar.is_missing_checkout
+          WHEN p.rule_type = 'missing_checkin' THEN ar.is_missing_checkin
+          WHEN p.rule_type = 'no_punch' THEN ar.is_no_punch
+          WHEN p.rule_type IN ('half_day_late', 'half_day_early') THEN ar.is_half_day
+          WHEN p.rule_type IN ('unpaid_leave', 'sick_no_note') THEN ar.status = 'leave'
+          ELSE true
+        END)::boolean AS still_applies
 FROM performance_violations v
 LEFT JOIN performance_policies p ON p.id = v.policy_id
+LEFT JOIN attendance_records ar ON ar.id = v.attendance_record_id
 WHERE v.employee_id = $1
   AND v.date >= $2
   AND v.date < $3
@@ -526,8 +618,16 @@ type ListViolationsForEmployeePeriodRow struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	PolicyName         pgtype.Text        `json:"policy_name"`
 	RuleType           pgtype.Text        `json:"rule_type"`
+	AttendanceStatus   string             `json:"attendance_status"`
+	LateMinutes        int32              `json:"late_minutes"`
+	EarlyLeaveMinutes  int32              `json:"early_leave_minutes"`
+	StillApplies       bool               `json:"still_applies"`
 }
 
+// Each deduction with the attendance day it was charged for, as that day stands
+// now. still_applies = false marks an automatic deduction the current record no
+// longer supports (e.g. an absence penalty on a day since imported as present):
+// it was written by an earlier evaluation and is stale until re-evaluated.
 func (q *Queries) ListViolationsForEmployeePeriod(ctx context.Context, arg *ListViolationsForEmployeePeriodParams) ([]*ListViolationsForEmployeePeriodRow, error) {
 	rows, err := q.db.Query(ctx, listViolationsForEmployeePeriod, arg.EmployeeID, arg.FromDate, arg.ToDate)
 	if err != nil {
@@ -550,6 +650,10 @@ func (q *Queries) ListViolationsForEmployeePeriod(ctx context.Context, arg *List
 			&i.CreatedAt,
 			&i.PolicyName,
 			&i.RuleType,
+			&i.AttendanceStatus,
+			&i.LateMinutes,
+			&i.EarlyLeaveMinutes,
+			&i.StillApplies,
 		); err != nil {
 			return nil, err
 		}

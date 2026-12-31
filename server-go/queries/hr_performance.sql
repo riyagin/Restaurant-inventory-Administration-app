@@ -113,15 +113,53 @@ WHERE employee_id = sqlc.arg(employee_id)
   AND date < sqlc.arg(to_date);
 
 -- name: ListViolationsForEmployeePeriod :many
+-- Each deduction with the attendance day it was charged for, as that day stands
+-- now. still_applies = false marks an automatic deduction the current record no
+-- longer supports (e.g. an absence penalty on a day since imported as present):
+-- it was written by an earlier evaluation and is stale until re-evaluated.
 SELECT v.id, v.employee_id, v.policy_id, v.attendance_record_id, v.date, v.points,
        v.source, v.note, v.created_by, v.created_at,
-       p.name AS policy_name, p.rule_type AS rule_type
+       p.name AS policy_name, p.rule_type AS rule_type,
+       COALESCE(ar.status, '')::text AS attendance_status,
+       COALESCE(ar.late_minutes, 0)::int AS late_minutes,
+       COALESCE(ar.early_leave_minutes, 0)::int AS early_leave_minutes,
+       (CASE
+          WHEN v.source <> 'auto' THEN true
+          WHEN ar.id IS NULL THEN false
+          WHEN p.rule_type IN ('absent_no_leave', 'consecutive_absent') THEN ar.status = 'absent'
+          WHEN p.rule_type = 'late' THEN ar.is_late AND NOT ar.is_half_day
+          WHEN p.rule_type = 'early_leave' THEN ar.is_early_leave AND NOT ar.is_half_day
+          WHEN p.rule_type = 'missing_checkout' THEN ar.is_missing_checkout
+          WHEN p.rule_type = 'missing_checkin' THEN ar.is_missing_checkin
+          WHEN p.rule_type = 'no_punch' THEN ar.is_no_punch
+          WHEN p.rule_type IN ('half_day_late', 'half_day_early') THEN ar.is_half_day
+          WHEN p.rule_type IN ('unpaid_leave', 'sick_no_note') THEN ar.status = 'leave'
+          ELSE true
+        END)::boolean AS still_applies
 FROM performance_violations v
 LEFT JOIN performance_policies p ON p.id = v.policy_id
+LEFT JOIN attendance_records ar ON ar.id = v.attendance_record_id
 WHERE v.employee_id = sqlc.arg(employee_id)
   AND v.date >= sqlc.arg(from_date)
   AND v.date < sqlc.arg(to_date)
 ORDER BY v.date, v.created_at;
+
+-- name: CountAttendanceByStatusInPeriod :many
+-- The employee's attendance days in the points period, per status — shown beside
+-- the deductions so a score can be read against the days it was judged on.
+SELECT status, COUNT(*)::int AS days
+FROM attendance_records
+WHERE employee_id = sqlc.arg(employee_id)
+  AND date >= sqlc.arg(from_date)
+  AND date < sqlc.arg(to_date)
+GROUP BY status;
+
+-- name: ListEmployeesWithAutoViolationsInRange :many
+SELECT DISTINCT employee_id
+FROM performance_violations
+WHERE source = 'auto'
+  AND date >= sqlc.arg(from_date)
+  AND date <= sqlc.arg(to_date);
 
 -- ── Finalized attendance records for a date (engine input) ──────────────────
 

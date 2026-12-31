@@ -2,7 +2,7 @@ import { useEffect, useState, Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getPerformanceScores, getBranches, getEmployeePerformance,
-  createPerformanceViolation, evaluatePerformance, resetAutoViolations,
+  createPerformanceViolation, evaluatePerformance,
   getPerformancePolicies, getServiceCharge,
 } from '../../api';
 
@@ -104,6 +104,88 @@ function ServiceChargeCell({ s, pool }) {
   );
 }
 
+const STATUS_LABELS = { present: 'Hadir', absent: 'Alpa', leave: 'Libur', holiday: 'Libur Nasional' };
+
+// What the attendance day looks like now, for a deduction tied to one.
+function dayDetail(v) {
+  if (!v.attendance_status) return v.source === 'manual' ? 'Manual' : '—';
+  const parts = [STATUS_LABELS[v.attendance_status] || v.attendance_status];
+  if (v.late_minutes > 0) parts.push(`terlambat ${v.late_minutes} mnt`);
+  if (v.early_leave_minutes > 0) parts.push(`pulang awal ${v.early_leave_minutes} mnt`);
+  return parts.join(', ');
+}
+
+const ruleLabel = (v) => v.policy_name || (v.source === 'manual' ? 'Manual' : (RULE_LABELS[v.rule_type] || '-'));
+
+// ScoreExplanation shows how the stored score is reached: 100 − the points
+// listed, the attendance days of the period it was judged on, and anything the
+// list does not explain (an override, a stale stored value, stale deductions).
+function ScoreExplanation({ data }) {
+  const b = data?.breakdown;
+  if (!b) return null;
+  const att = data.attendance || {};
+  const viols = data.violations || [];
+  const byRule = {};
+  for (const v of viols) {
+    const k = ruleLabel(v);
+    byRule[k] = byRule[k] || { count: 0, points: 0 };
+    byRule[k].count += 1;
+    byRule[k].points += v.points;
+  }
+  const rules = Object.entries(byRule).sort((a, c) => c[1].points - a[1].points);
+  const warn = { background: '#fff8e1', border: '1px solid #f0d78c', borderRadius: 4, padding: '0.5rem 0.75rem', marginTop: '0.5rem', fontSize: '0.85rem' };
+  return (
+    <div style={{ padding: '0.75rem', borderBottom: '1px solid #eee', fontSize: '0.88rem' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem' }}>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: '#888' }}>Perhitungan skor ({fmtDate(data.period_start)} – {fmtDate(data.period_end)})</div>
+          <div style={{ fontWeight: 600 }}>
+            {b.base} − {b.total_points} poin = {b.base - b.total_points}
+            {b.base - b.total_points < 0 && ' → 0 (batas bawah)'}
+          </div>
+        </div>
+        <div>
+          <div style={{ fontSize: '0.75rem', color: '#888' }}>Kehadiran di periode ini</div>
+          <div>
+            {['present', 'leave', 'holiday', 'absent'].map(k => (
+              <span key={k} style={{ marginRight: '0.75rem', color: k === 'absent' && att[k] ? '#c5221f' : undefined }}>
+                {STATUS_LABELS[k]}: <b>{att[k] || 0}</b>
+              </span>
+            ))}
+          </div>
+        </div>
+        {rules.length > 0 && (
+          <div>
+            <div style={{ fontSize: '0.75rem', color: '#888' }}>Asal pengurangan</div>
+            {rules.map(([name, r]) => (
+              <div key={name}>{name}: {r.count}× = <b style={{ color: '#c5221f' }}>−{r.points}</b></div>
+            ))}
+          </div>
+        )}
+      </div>
+      {b.override_score != null && (
+        <div style={warn}>
+          Skor ditetapkan manual (Data Historis) menjadi <b>{b.override_score}</b>, menggantikan hasil poin di atas.
+          {b.override_note && <> Catatan: {b.override_note}</>}
+        </div>
+      )}
+      {b.stored_mismatch && (
+        <div style={warn}>
+          Skor tersimpan <b>{b.stored_score}</b> tidak cocok dengan pengurangan yang tercatat
+          (seharusnya <b>{b.override_score ?? b.computed_score}</b>). Data belum disinkronkan — jalankan
+          {' '}<i>Evaluasi Bulan Ini</i>.
+        </div>
+      )}
+      {b.stale_count > 0 && (
+        <div style={warn}>
+          {b.stale_count} pengurangan (−{b.stale_points} poin) tidak lagi sesuai dengan data kehadiran saat ini
+          (ditandai di tabel). Setelah evaluasi ulang skor menjadi <b>{b.score_if_reevaluated}</b>.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ViolationBreakdown({ employeeId, month }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -118,22 +200,26 @@ function ViolationBreakdown({ employeeId, month }) {
 
   if (loading) return <div style={{ padding: '0.75rem', color: '#888' }}>Memuat rincian…</div>;
   const viols = data?.violations || [];
-  const allowance = <DailyAllowancePanel a={data?.daily_allowance} />;
-  if (viols.length === 0) return <>{allowance}<div style={{ padding: '0.75rem', color: '#888' }}>Tidak ada pelanggaran bulan ini.</div></>;
+  const header = <><DailyAllowancePanel a={data?.daily_allowance} /><ScoreExplanation data={data} /></>;
+  if (viols.length === 0) return <>{header}<div style={{ padding: '0.75rem', color: '#888' }}>Tidak ada pelanggaran di periode ini.</div></>;
 
   return (
     <>
-    {allowance}
+    {header}
     <table style={{ width: '100%', background: '#fafbfc' }}>
       <thead>
-        <tr><th>Tanggal</th><th>Kebijakan</th><th>Poin</th><th>Catatan</th></tr>
+        <tr><th>Tanggal</th><th>Kebijakan</th><th>Poin</th><th>Data hari itu (sekarang)</th><th>Catatan</th></tr>
       </thead>
       <tbody>
         {viols.map(v => (
-          <tr key={v.id}>
+          <tr key={v.id} style={v.still_applies ? undefined : { background: '#fff8e1' }}>
             <td>{fmtDate(v.date)}</td>
-            <td>{v.policy_name || (v.source === 'manual' ? 'Manual' : (RULE_LABELS[v.rule_type] || '-'))}</td>
-            <td style={{ color: '#c5221f', fontWeight: 600 }}>−{v.points}</td>
+            <td>{ruleLabel(v)}{v.source === 'manual' && v.policy_name ? ' (manual)' : ''}</td>
+            <td style={{ color: '#c5221f', fontWeight: 600, textDecoration: v.still_applies ? undefined : 'line-through' }}>−{v.points}</td>
+            <td style={{ fontSize: '0.85rem' }}>
+              {dayDetail(v)}
+              {!v.still_applies && <div style={{ color: '#a06800', fontSize: '0.78rem' }}>Usang — data hari ini sudah berubah, hilang setelah evaluasi ulang</div>}
+            </td>
             <td style={{ fontSize: '0.85rem', color: '#667' }}>{v.note || '—'}</td>
           </tr>
         ))}
@@ -305,12 +391,12 @@ export default function PerformanceDashboard() {
   const handleEvaluate = async () => {
     setEvaluating(true);
     try {
-      const [y, m] = month.split('-');
-      const from = `${y}-${m}-01`;
-      const lastDay = new Date(Number(y), Number(m), 0).getDate();
-      const to = `${y}-${m}-${String(lastDay).padStart(2, '0')}`;
-      await resetAutoViolations(from, to);
-      await evaluatePerformance(from, to);
+      // Re-evaluate the points period the score covers (payroll cut-off window,
+      // e.g. 26 Nov – 25 Des), not the calendar month: evaluating 1–31 left the
+      // period's first days with their old deductions. The evaluate endpoint
+      // already clears the range's automatic violations before rebuilding them.
+      if (!period) throw new Error('periode poin belum dimuat');
+      await evaluatePerformance(period.start, period.end);
       load();
     } catch {
       alert('Evaluasi gagal. Coba lagi.');
@@ -393,8 +479,19 @@ export default function PerformanceDashboard() {
                       <div style={{ fontSize: '0.75rem', color: '#999', fontFamily: 'monospace' }}>{r.employee_code}</div>
                     </td>
                     <td style={{ fontSize: '0.85rem' }}>{r.branch_name}</td>
-                    <td><ScoreBadge score={r.score} /></td>
-                    <td>{r.violation_count}</td>
+                    <td>
+                      <ScoreBadge score={r.score} />
+                      {r.override_score != null && <div style={{ fontSize: '0.72rem', color: '#888' }}>ditetapkan manual</div>}
+                      {r.stored_mismatch && (
+                        <div style={{ fontSize: '0.72rem', color: '#a06800' }} title="Skor tersimpan tidak cocok dengan pengurangan yang tercatat — jalankan evaluasi ulang">
+                          ⚠ belum sinkron (seharusnya {r.override_score ?? r.computed_score})
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      {r.violation_count}
+                      {r.points_total > 0 && <div style={{ fontSize: '0.75rem', color: '#c5221f' }}>−{r.points_total} poin</div>}
+                    </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {r.daily_allowance == null ? <span style={{ color: '#bbb' }}>—</span> : (
                         <>

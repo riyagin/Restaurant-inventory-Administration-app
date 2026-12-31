@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -312,17 +313,21 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		SELECT
 		    e.id, e.full_name, e.employee_code, e.branch_id, b.name AS branch_name,
 		    COALESCE(s.score, 100) AS score,
-		    COALESCE(vc.cnt, 0) AS violation_count
+		    COALESCE(vc.cnt, 0) AS violation_count,
+		    COALESCE(vc.pts, 0)::int AS points_total,
+		    o.score AS override_score
 		FROM employees e
 		JOIN branches b ON b.id = e.branch_id
 		LEFT JOIN performance_scores s
 		       ON s.employee_id = e.id AND s.period_month = $1::date
 		LEFT JOIN (
-		    SELECT employee_id, COUNT(*) AS cnt
+		    SELECT employee_id, COUNT(*) AS cnt, SUM(points) AS pts
 		    FROM performance_violations
 		    WHERE date >= $2::date AND date < $3::date
 		    GROUP BY employee_id
 		) vc ON vc.employee_id = e.id
+		LEFT JOIN performance_score_overrides o
+		       ON o.employee_id = e.id AND o.period_month = $1::date
 		%s
 		ORDER BY score ASC, e.full_name`, where)
 
@@ -341,6 +346,13 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		BranchName     string      `json:"branch_name"`
 		Score          int32       `json:"score"`
 		ViolationCount int64       `json:"violation_count"`
+		// Σ points of the period's violations as stored now, the score they give
+		// (100 − points), and the superuser override if any. stored_mismatch flags a
+		// stored score neither of those explains — re-evaluate the period.
+		PointsTotal    int32  `json:"points_total"`
+		ComputedScore  int    `json:"computed_score"`
+		OverrideScore  *int32 `json:"override_score"`
+		StoredMismatch bool   `json:"stored_mismatch"`
 		// Uang makan (daily_allowance) earned this month; null without a wage structure.
 		DailyAllowance     *int64 `json:"daily_allowance"`
 		DailyAllowanceDays int32  `json:"daily_allowance_days"`
@@ -349,10 +361,16 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 	items := []scoreRow{}
 	for rows.Next() {
 		var x scoreRow
-		if err := rows.Scan(&x.ID, &x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName, &x.Score, &x.ViolationCount); err != nil {
+		if err := rows.Scan(&x.ID, &x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName, &x.Score, &x.ViolationCount, &x.PointsTotal, &x.OverrideScore); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal membaca skor kinerja")
 			return
 		}
+		x.ComputedScore = service.ComputeScore(int(x.PointsTotal))
+		expected := int32(x.ComputedScore)
+		if x.OverrideScore != nil {
+			expected = *x.OverrideScore
+		}
+		x.StoredMismatch = x.Score != expected
 		items = append(items, x)
 	}
 	if err := rows.Err(); err != nil {
@@ -431,6 +449,26 @@ func (h *PerformanceHandler) EmployeePerformance(w http.ResponseWriter, r *http.
 		viols = []*db.ListViolationsForEmployeePeriodRow{}
 	}
 
+	statusRows, err := h.queries.CountAttendanceByStatusInPeriod(ctx, &db.CountAttendanceByStatusInPeriodParams{
+		EmployeeID: empID,
+		FromDate:   pgtype.Date{Time: pFrom, Valid: true},
+		ToDate:     pgtype.Date{Time: pTo, Valid: true},
+	})
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menghitung kehadiran")
+		return
+	}
+	attendance := map[string]int32{}
+	for _, s := range statusRows {
+		attendance[s.Status] = s.Days
+	}
+
+	override, err := h.scoreOverride(ctx, empID, pgMonth)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal mengambil skor kinerja")
+		return
+	}
+
 	// Uang makan earned this month, shown beside the score during review.
 	allowance, err := service.DailyAllowanceForMonth(ctx, h.queries, empID, month)
 	if err != nil {
@@ -443,9 +481,60 @@ func (h *PerformanceHandler) EmployeePerformance(w http.ResponseWriter, r *http.
 		"period_start":    pFrom.Format("2006-01-02"),
 		"period_end":      pTo.AddDate(0, 0, -1).Format("2006-01-02"),
 		"score":           score,
+		"breakdown":       buildScoreBreakdown(score, viols, override),
+		"attendance":      attendance,
 		"violations":      viols,
 		"daily_allowance": allowance,
 	})
+}
+
+// scoreOverride returns the superuser's historical score for the month, or nil.
+func (h *PerformanceHandler) scoreOverride(ctx context.Context, empID pgtype.UUID, month pgtype.Date) (*db.PerformanceScoreOverride, error) {
+	ov, err := h.queries.GetPerformanceScoreOverride(ctx, &db.GetPerformanceScoreOverrideParams{
+		EmployeeID: empID, PeriodMonth: month,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return ov, err
+}
+
+// scoreBreakdown explains a stored score: what 100 − points gives from the
+// deductions listed now, which of them the current attendance no longer
+// supports, and whether an override or a stale stored value is in play.
+type scoreBreakdown struct {
+	Base           int    `json:"base"`
+	TotalPoints    int    `json:"total_points"`
+	ComputedScore  int    `json:"computed_score"` // max(0, 100 − total_points)
+	StaleCount     int    `json:"stale_count"`
+	StalePoints    int    `json:"stale_points"`
+	ScoreIfFixed   int    `json:"score_if_reevaluated"` // without the stale deductions
+	OverrideScore  *int32 `json:"override_score"`
+	OverrideNote   string `json:"override_note"`
+	StoredScore    int32  `json:"stored_score"`
+	StoredMismatch bool   `json:"stored_mismatch"` // stored ≠ computed (or override)
+}
+
+func buildScoreBreakdown(stored int32, viols []*db.ListViolationsForEmployeePeriodRow, ov *db.PerformanceScoreOverride) scoreBreakdown {
+	b := scoreBreakdown{Base: 100, StoredScore: stored}
+	for _, v := range viols {
+		b.TotalPoints += int(v.Points)
+		if !v.StillApplies {
+			b.StaleCount++
+			b.StalePoints += int(v.Points)
+		}
+	}
+	b.ComputedScore = service.ComputeScore(b.TotalPoints)
+	b.ScoreIfFixed = service.ComputeScore(b.TotalPoints - b.StalePoints)
+	expected := int32(b.ComputedScore)
+	if ov != nil {
+		s := ov.Score
+		b.OverrideScore = &s
+		b.OverrideNote = ov.Note
+		expected = ov.Score
+	}
+	b.StoredMismatch = stored != expected
+	return b
 }
 
 // ── Violations ───────────────────────────────────────────────────────────────
@@ -625,17 +714,44 @@ func (h *PerformanceHandler) ResetAutoViolations(w http.ResponseWriter, r *http.
 		return
 	}
 
-	if err := h.queries.DeleteAutoViolationsForRange(ctx, &db.DeleteAutoViolationsForRangeParams{
-		FromDate: pgtype.Date{Time: from, Valid: true},
-		ToDate:   pgtype.Date{Time: to, Valid: true},
+	if to.Before(from) {
+		respondError(w, http.StatusBadRequest, "tanggal to harus setelah atau sama dengan from")
+		return
+	}
+
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.queries.WithTx(tx)
+
+	rangeFrom := pgtype.Date{Time: from, Valid: true}
+	rangeTo := pgtype.Date{Time: to, Valid: true}
+	affected, err := qtx.ListEmployeesWithAutoViolationsInRange(ctx, &db.ListEmployeesWithAutoViolationsInRangeParams{
+		FromDate: rangeFrom, ToDate: rangeTo,
+	})
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal membaca pelanggaran otomatis")
+		return
+	}
+	if err := qtx.DeleteAutoViolationsForRange(ctx, &db.DeleteAutoViolationsForRangeParams{
+		FromDate: rangeFrom, ToDate: rangeTo,
 	}); err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal menghapus pelanggaran otomatis")
+		return
+	}
+	// The stored score is a materialized sum: without a recompute it keeps the
+	// points just deleted, and the breakdown no longer explains it.
+	if err := recomputeScoresForRange(ctx, qtx, affected, from, to); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menghitung ulang skor")
 		return
 	}
 
 	// A range reset wipes violations for every employee at once and feeds
 	// straight into monthly scores, so it needs an audit trail naming the range.
-	_ = service.LogActivity(ctx, h.queries, service.LogParams{
+	_ = service.LogActivity(ctx, qtx, service.LogParams{
 		UserID:     middleware.UserIDFromCtx(ctx),
 		Username:   middleware.UsernameFromCtx(ctx),
 		Action:     "DELETE",
@@ -644,7 +760,41 @@ func (h *PerformanceHandler) ResetAutoViolations(w http.ResponseWriter, r *http.
 			from.Format("2006-01-02"), to.Format("2006-01-02")),
 	})
 
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan data")
+		return
+	}
+
 	respondJSON(w, http.StatusOK, map[string]string{"message": "pelanggaran otomatis berhasil direset"})
+}
+
+// recomputeScoresForRange recomputes, for each employee, the score of every
+// points period that [from, to] touches.
+func recomputeScoresForRange(ctx context.Context, qtx *db.Queries, employees []pgtype.UUID, from, to time.Time) error {
+	if len(employees) == 0 {
+		return nil
+	}
+	cutoff, err := service.LeaveCutoffDay(ctx, qtx)
+	if err != nil {
+		return err
+	}
+	var labels []time.Time
+	seen := map[time.Time]bool{}
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		label, _, _ := service.PointPeriod(d, cutoff)
+		if !seen[label] {
+			seen[label] = true
+			labels = append(labels, label)
+		}
+	}
+	for _, emp := range employees {
+		for _, label := range labels {
+			if err := service.RecomputeScore(ctx, qtx, emp, label); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Evaluate — POST /api/hr/performance/evaluate?from=&to=
