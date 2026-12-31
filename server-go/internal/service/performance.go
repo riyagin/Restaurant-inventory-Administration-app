@@ -132,6 +132,7 @@ func PointPeriodRangeFor(ctx context.Context, q *db.Queries, month time.Time) (t
 type evalSettings struct {
 	graceDays int // absence grace per points period (hr_settings)
 	cutoff    int // payroll cut-off day the points period follows
+	batch     BatchAttendance
 }
 
 func loadEvalSettings(ctx context.Context, qtx *db.Queries) (evalSettings, error) {
@@ -139,7 +140,11 @@ func loadEvalSettings(ctx context.Context, qtx *db.Queries) (evalSettings, error
 	if err != nil {
 		return evalSettings{}, err
 	}
-	return evalSettings{graceDays: AbsenceGraceDays(ctx, qtx), cutoff: cutoff}, nil
+	batch, err := LoadBatchAttendance(ctx, qtx)
+	if err != nil {
+		return evalSettings{}, err
+	}
+	return evalSettings{graceDays: AbsenceGraceDays(ctx, qtx), cutoff: cutoff, batch: batch}, nil
 }
 
 // thresholdPoliciesFromRows converts active threshold policy rows into the pure
@@ -224,6 +229,12 @@ func AbsenceGraceDays(ctx context.Context, q *db.Queries) int {
 // absent_no_leave violation once the employee already has that many earlier
 // absent days in the same points period.
 func evaluateRecord(ctx context.Context, qtx *db.Queries, rec *db.AttendanceRecord, es evalSettings) error {
+	// A batch branch's day not yet covered by a fingerprint import has no data
+	// to judge; it is evaluated when the import arrives (ApplyBatchImport).
+	if es.batch.Pending(rec.EmployeeID, rec.Date.Time) {
+		return nil
+	}
+
 	// half_day — a manual correction reclassifies a partial day. Its own policy
 	// applies INSTEAD of the late / early_leave rules (those are skipped below), so
 	// the day is not penalized twice. The policy is chosen by the half-day type:
@@ -524,4 +535,17 @@ func DeleteAutoViolationsForRecord(ctx context.Context, qtx *db.Queries, rec *db
 		return err
 	}
 	return RecomputeScore(ctx, qtx, rec.EmployeeID, rec.Date.Time)
+}
+
+// RefreshPeriodScores re-evaluates the points period labelled month from the
+// current attendance (never past yesterday) so every score of the pay period
+// is recomputed from scratch: stale penalties go, late-arriving punches and
+// corrections count. Payroll runs it before freezing grades, so a line never
+// grades on a score that only drifted out of date.
+func RefreshPeriodScores(ctx context.Context, qtx *db.Queries, month time.Time) error {
+	from, to, ok, err := EvaluationPeriodRange(ctx, qtx, month)
+	if err != nil || !ok {
+		return err
+	}
+	return ReevaluateRange(ctx, qtx, from, to)
 }

@@ -78,6 +78,13 @@ func ReevaluateRange(ctx context.Context, qtx *db.Queries, from, to time.Time) e
 	}); err != nil {
 		return err
 	}
+	// Alpa the nightly job wrote on batch-branch days that have no data yet.
+	if _, err := qtx.DeletePendingBatchAbsences(ctx, &db.DeletePendingBatchAbsencesParams{
+		FromDate: pgtype.Date{Time: from, Valid: true},
+		ToDate:   pgtype.Date{Time: to, Valid: true},
+	}); err != nil {
+		return err
+	}
 	reconcileTo := to
 	if y := TodayWIB().AddDate(0, 0, -1); reconcileTo.After(y) {
 		reconcileTo = y

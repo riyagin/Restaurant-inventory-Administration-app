@@ -181,6 +181,10 @@ type Branch struct {
 	CreatedAt            pgtype.Timestamptz `json:"created_at"`
 	PettyCashAccountID   pgtype.UUID        `json:"petty_cash_account_id"`
 	PrepaidRentAccountID pgtype.UUID        `json:"prepaid_rent_account_id"`
+	// live = kiosk/face punches judged nightly; batch = periodic fingerprint import
+	AttendanceMode string `json:"attendance_mode"`
+	// batch mode: punches are complete through this date (advanced by each import)
+	AttendanceDataThrough pgtype.Date `json:"attendance_data_through"`
 }
 
 type CashDayCount struct {

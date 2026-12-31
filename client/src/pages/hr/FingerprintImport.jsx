@@ -64,6 +64,12 @@ export default function FingerprintImport() {
       {done && (
         <div style={{ background: '#e6f9f0', border: '1px solid #b2dfdb', borderRadius: '8px', padding: '1rem 1.5rem', marginBottom: '1.5rem', color: '#1b5e45', fontWeight: 500 }}>
           Impor berhasil! {done.applied} dari {done.total_punches} punch berhasil diterapkan ke kehadiran.
+          {Object.keys(done.data_through || {}).length > 0 && (
+            <div style={{ marginTop: '0.35rem' }}>
+              Cabang impor berkala sekarang dinilai s/d {[...new Set(Object.values(done.data_through))].join(', ')};
+              hari yang tidak ada punch-nya ditandai Alpa dan skor periode dihitung ulang.
+            </div>
+          )}
           <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.75rem' }}>
             <Link to="/hr/attendance" className="btn btn-primary btn-sm">Lihat Absensi</Link>
             <button onClick={reset} className="btn btn-secondary btn-sm">Impor Lagi</button>

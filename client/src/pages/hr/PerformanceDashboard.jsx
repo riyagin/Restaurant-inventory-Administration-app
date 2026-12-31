@@ -24,10 +24,7 @@ const RULE_LABELS = {
   manual: 'Manual',
 };
 
-const monthNow = () => {
-  const n = new Date();
-  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}`;
-};
+const pgDateStr = (d) => (d && (typeof d === 'string' ? d : d.Time) ? String(typeof d === 'string' ? d : d.Time).slice(0, 10) : '');
 
 function scoreColor(score) {
   if (score >= 90) return { bg: '#e6f4ea', color: '#1e7e34' };
@@ -335,7 +332,9 @@ export function ManualViolationModal({ onClose, onSaved, presetEmployee = null, 
 }
 
 export default function PerformanceDashboard() {
-  const [month, setMonth] = useState(monthNow());
+  // '' until the server answers with the pay period today falls in (after the
+  // cut-off that is next month's label), so the page follows payroll.
+  const [month, setMonth] = useState('');
   const [branchId, setBranchId] = useState('');
   const [search, setSearch] = useState('');
   const [branches, setBranches] = useState([]);
@@ -360,17 +359,19 @@ export default function PerformanceDashboard() {
 
   const load = () => {
     setLoading(true);
-    const params = { month };
+    const params = month ? { month } : {};
     if (branchId) params.branch_id = branchId;
     if (search.trim()) params.q = search.trim();
     getPerformanceScores(params)
       .then(r => {
+        if (!month && r.data?.month) setMonth(r.data.month);
         setRows(r.data?.data || []);
         setAllowanceTotal(r.data?.daily_allowance_total || 0);
         setPeriod(r.data?.period_start ? { start: r.data.period_start, end: r.data.period_end } : null);
       })
       .catch(() => { setRows([]); setAllowanceTotal(0); setPeriod(null); })
       .finally(() => setLoading(false));
+    if (!month) return; // the reload with the resolved month fetches it
     getServiceCharge(branchId ? { month, branch_id: branchId } : { month })
       .then(r => setSc(r.data))
       .catch(() => setSc(null));
@@ -478,7 +479,17 @@ export default function PerformanceDashboard() {
                       <Link to={`/hr/employees/${r.id}`} onClick={e => e.stopPropagation()} style={{ fontWeight: 500 }}>{r.full_name}</Link>
                       <div style={{ fontSize: '0.75rem', color: '#999', fontFamily: 'monospace' }}>{r.employee_code}</div>
                     </td>
-                    <td style={{ fontSize: '0.85rem' }}>{r.branch_name}</td>
+                    <td style={{ fontSize: '0.85rem' }}>
+                      {r.branch_name}
+                      {r.attendance_mode === 'batch' && (
+                        <div style={{ fontSize: '0.72rem', color: '#a06800' }}
+                          title="Absensi cabang ini dari impor sidik jari: hari setelah tanggal ini belum dinilai">
+                          {pgDateStr(r.attendance_data_through)
+                            ? `Sidik jari s/d ${fmtDate(pgDateStr(r.attendance_data_through))}`
+                            : 'Menunggu impor sidik jari'}
+                        </div>
+                      )}
+                    </td>
                     <td>
                       <ScoreBadge score={r.score} />
                       {r.override_score != null && <div style={{ fontSize: '0.72rem', color: '#888' }}>ditetapkan manual</div>}

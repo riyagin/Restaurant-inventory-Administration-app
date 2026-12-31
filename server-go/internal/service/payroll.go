@@ -315,6 +315,12 @@ type GenerateLinesResult struct {
 // applicable wage structure on the period end date are skipped (collected as
 // warnings). Must run inside a transaction (qtx).
 func GenerateLines(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod) (*GenerateLinesResult, error) {
+	// Every pay period starts from freshly evaluated scores (the grade below is
+	// frozen onto each line).
+	if err := RefreshPeriodScores(ctx, qtx, period.PeriodMonth.Time); err != nil {
+		return nil, err
+	}
+
 	mult, err := LoadMultipliers(ctx, qtx)
 	if err != nil {
 		return nil, err

@@ -596,6 +596,8 @@ export const confirmFingerprintImport = (formData) => api.post('/hr/attendance/f
 // Work schedules
 export const getWorkSchedules   = () => api.get('/hr/attendance/work-schedules');
 export const saveWorkSchedule   = (data) => api.post('/hr/attendance/work-schedules', data);
+export const getBranchAttendanceModes = () => api.get('/hr/attendance/branch-modes');
+export const setBranchAttendanceMode  = (branchId, data) => api.put(`/hr/attendance/branch-modes/${branchId}`, data);
 
 // Public holidays
 export const getPublicHolidays  = () => api.get('/hr/attendance/holidays');

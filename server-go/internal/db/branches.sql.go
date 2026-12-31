@@ -44,7 +44,7 @@ func (q *Queries) CreateAccountForBranch(ctx context.Context, arg *CreateAccount
 const createBranch = `-- name: CreateBranch :one
 INSERT INTO branches (id, name, revenue_account_id, expense_account_id, petty_cash_account_id)
 VALUES (gen_random_uuid(), $1, $2, $3, $4)
-RETURNING id, name, revenue_account_id, expense_account_id, created_at, petty_cash_account_id, prepaid_rent_account_id
+RETURNING id, name, revenue_account_id, expense_account_id, created_at, petty_cash_account_id, prepaid_rent_account_id, attendance_mode, attendance_data_through
 `
 
 type CreateBranchParams struct {
@@ -70,6 +70,8 @@ func (q *Queries) CreateBranch(ctx context.Context, arg *CreateBranchParams) (*B
 		&i.CreatedAt,
 		&i.PettyCashAccountID,
 		&i.PrepaidRentAccountID,
+		&i.AttendanceMode,
+		&i.AttendanceDataThrough,
 	)
 	return &i, err
 }
@@ -343,7 +345,7 @@ func (q *Queries) SetBranchPettyCashAccountID(ctx context.Context, arg *SetBranc
 
 const updateBranch = `-- name: UpdateBranch :one
 UPDATE branches SET name = $1 WHERE id = $2
-RETURNING id, name, revenue_account_id, expense_account_id, created_at, petty_cash_account_id, prepaid_rent_account_id
+RETURNING id, name, revenue_account_id, expense_account_id, created_at, petty_cash_account_id, prepaid_rent_account_id, attendance_mode, attendance_data_through
 `
 
 type UpdateBranchParams struct {
@@ -362,6 +364,8 @@ func (q *Queries) UpdateBranch(ctx context.Context, arg *UpdateBranchParams) (*B
 		&i.CreatedAt,
 		&i.PettyCashAccountID,
 		&i.PrepaidRentAccountID,
+		&i.AttendanceMode,
+		&i.AttendanceDataThrough,
 	)
 	return &i, err
 }

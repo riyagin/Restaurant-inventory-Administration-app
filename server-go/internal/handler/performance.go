@@ -281,8 +281,18 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	q := r.URL.Query()
 
-	month, err := firstOfMonthDate(q.Get("month"))
-	if err != nil {
+	var err error
+	// No month: the pay period today falls in (after the cut-off that is next
+	// month's label), so the page moves on with payroll, not with the calendar.
+	var month time.Time
+	if strings.TrimSpace(q.Get("month")) == "" {
+		cutoff, cerr := service.LeaveCutoffDay(ctx, h.queries)
+		if cerr != nil {
+			respondError(w, http.StatusInternalServerError, "gagal membaca periode poin")
+			return
+		}
+		month, _, _ = service.PointPeriod(service.TodayWIB(), cutoff)
+	} else if month, err = firstOfMonthDate(q.Get("month")); err != nil {
 		respondError(w, http.StatusBadRequest, "format bulan tidak valid (YYYY-MM)")
 		return
 	}
@@ -315,7 +325,9 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		    COALESCE(s.score, 100) AS score,
 		    COALESCE(vc.cnt, 0) AS violation_count,
 		    COALESCE(vc.pts, 0)::int AS points_total,
-		    o.score AS override_score
+		    o.score AS override_score,
+		    b.attendance_mode,
+		    b.attendance_data_through
 		FROM employees e
 		JOIN branches b ON b.id = e.branch_id
 		LEFT JOIN performance_scores s
@@ -353,6 +365,9 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 		ComputedScore  int    `json:"computed_score"`
 		OverrideScore  *int32 `json:"override_score"`
 		StoredMismatch bool   `json:"stored_mismatch"`
+		// Fingerprint-import branch: days after data_through are not judged yet.
+		AttendanceMode        string      `json:"attendance_mode"`
+		AttendanceDataThrough pgtype.Date `json:"attendance_data_through"`
 		// Uang makan (daily_allowance) earned this month; null without a wage structure.
 		DailyAllowance     *int64 `json:"daily_allowance"`
 		DailyAllowanceDays int32  `json:"daily_allowance_days"`
@@ -361,7 +376,7 @@ func (h *PerformanceHandler) ListScores(w http.ResponseWriter, r *http.Request) 
 	items := []scoreRow{}
 	for rows.Next() {
 		var x scoreRow
-		if err := rows.Scan(&x.ID, &x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName, &x.Score, &x.ViolationCount, &x.PointsTotal, &x.OverrideScore); err != nil {
+		if err := rows.Scan(&x.ID, &x.FullName, &x.EmployeeCode, &x.BranchID, &x.BranchName, &x.Score, &x.ViolationCount, &x.PointsTotal, &x.OverrideScore, &x.AttendanceMode, &x.AttendanceDataThrough); err != nil {
 			respondError(w, http.StatusInternalServerError, "gagal membaca skor kinerja")
 			return
 		}

@@ -719,6 +719,9 @@ func main() {
 			// Work schedules
 			r.Get("/api/hr/attendance/work-schedules", attendanceHandler.ListWorkSchedules)
 			r.Post("/api/hr/attendance/work-schedules", attendanceHandler.UpsertWorkSchedule)
+			// Attendance source per branch: live kiosk or periodic fingerprint import
+			r.Get("/api/hr/attendance/branch-modes", attendanceHandler.ListBranchAttendanceModes)
+			r.Put("/api/hr/attendance/branch-modes/{id}", attendanceHandler.SetBranchAttendanceMode)
 			// Public holidays
 			r.Get("/api/hr/attendance/holidays", attendanceHandler.ListPublicHolidays)
 			r.Post("/api/hr/attendance/holidays", attendanceHandler.CreatePublicHoliday)

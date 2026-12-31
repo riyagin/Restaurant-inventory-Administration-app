@@ -158,9 +158,10 @@ func (h *AttendanceHandler) FingerprintConfirm(w http.ResponseWriter, r *http.Re
 		date  time.Time
 	}
 	type touchedDay struct {
-		empID pgtype.UUID
-		date  time.Time
-		sched service.Schedule
+		empID    pgtype.UUID
+		branchID pgtype.UUID
+		date     time.Time
+		sched    service.Schedule
 	}
 	touched := map[dayKey]touchedDay{}
 	var order []dayKey
@@ -177,7 +178,7 @@ func (h *AttendanceHandler) FingerprintConfirm(w http.ResponseWriter, r *http.Re
 		}
 		k := dayKey{info.id.Bytes, day}
 		if _, seen := touched[k]; !seen {
-			touched[k] = touchedDay{info.id, day, sched}
+			touched[k] = touchedDay{info.id, info.branchID, day, sched}
 			order = append(order, k)
 		}
 	}
@@ -209,6 +210,41 @@ func (h *AttendanceHandler) FingerprintConfirm(w http.ResponseWriter, r *http.Re
 		matched++
 	}
 
+	// ── Phase 4: batch branches — the file is their attendance ───────────────
+	// Advance each batch branch's data-through date to the last day this file
+	// covers and judge the newly covered days (Alpa for who did not punch,
+	// penalties, grace and streaks recounted over the points period).
+	type span struct{ from, to time.Time }
+	spans := map[[16]byte]*span{}
+	var branchOrder []pgtype.UUID
+	for _, k := range order {
+		d := touched[k]
+		sp, ok := spans[d.branchID.Bytes]
+		if !ok {
+			spans[d.branchID.Bytes] = &span{d.date, d.date}
+			branchOrder = append(branchOrder, d.branchID)
+			continue
+		}
+		if d.date.Before(sp.from) {
+			sp.from = d.date
+		}
+		if d.date.After(sp.to) {
+			sp.to = d.date
+		}
+	}
+	dataThrough := map[string]string{}
+	for _, b := range branchOrder {
+		sp := spans[b.Bytes]
+		applied, aerr := service.ApplyBatchImport(ctx, qtx, b, sp.from, sp.to)
+		if aerr != nil {
+			respondError(w, http.StatusInternalServerError, "gagal mengevaluasi data sidik jari cabang")
+			return
+		}
+		if !applied.IsZero() {
+			dataThrough[uuidToString(b)] = applied.Format("2006-01-02")
+		}
+	}
+
 	userID := middleware.UserIDFromCtx(ctx)
 	imp, err := qtx.CreateFingerprintImport(ctx, &db.CreateFingerprintImportParams{
 		Filename:     pgtype.Text{String: filename, Valid: filename != ""},
@@ -238,6 +274,8 @@ func (h *AttendanceHandler) FingerprintConfirm(w http.ResponseWriter, r *http.Re
 	respondJSON(w, http.StatusOK, map[string]any{
 		"total_punches": len(punches),
 		"applied":       matched,
+		// batch branches: branch id → date their attendance is now judged through
+		"data_through": dataThrough,
 	})
 }
 

@@ -76,6 +76,10 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 	if err != nil {
 		return nil, err
 	}
+	batch, err := LoadBatchAttendance(ctx, q)
+	if err != nil {
+		return nil, err
+	}
 
 	// Cache per-branch schedules to avoid repeated lookups. A branch with no
 	// schedule row uses DefaultSchedule; any other read error aborts the run,
@@ -102,6 +106,12 @@ func ReconcileAbsent(ctx context.Context, q *db.Queries, date time.Time) (*Recon
 	for _, e := range employees {
 		// Not yet employed: a day before the join date is never an absence.
 		if e.JoinDate.Valid && dateOnly.Before(e.JoinDate.Time) {
+			res.Skipped++
+			continue
+		}
+		// Batch branch whose fingerprint file for this day has not been imported:
+		// no punch is not evidence of absence yet.
+		if batch.Pending(e.ID, dateOnly) {
 			res.Skipped++
 			continue
 		}

@@ -395,6 +395,11 @@ func (h *PayrollHandler) RegenerateLine(w http.ResponseWriter, r *http.Request) 
 		respondError(w, http.StatusInternalServerError, "gagal menghapus baris lama")
 		return
 	}
+	// Same fresh-score rule as service.GenerateLines.
+	if err := service.RefreshPeriodScores(ctx, qtx, period.PeriodMonth.Time); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal mengevaluasi ulang skor kinerja")
+		return
+	}
 	if err := h.regenerateSingle(ctx, qtx, period, pgEmpID); err != nil {
 		if errors.Is(err, errNoWageStructure) {
 			respondError(w, http.StatusBadRequest, "karyawan tidak memiliki struktur gaji aktif")
@@ -462,6 +467,13 @@ func (h *PayrollHandler) RefreshDeductions(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback(ctx)
 	qtx := h.queries.WithTx(tx)
 
+	// Scores are re-evaluated too, so Evaluasi Karyawan matches the period's
+	// attendance; the grade frozen on each line is still the reviewer's (a new
+	// grade needs a per-line regenerate, as before).
+	if err := service.RefreshPeriodScores(ctx, qtx, period.PeriodMonth.Time); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal mengevaluasi ulang skor kinerja")
+		return
+	}
 	results, err := service.RefreshPeriodDeductions(ctx, qtx, period)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal memperbarui potongan")

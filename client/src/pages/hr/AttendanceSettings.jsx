@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   getBranches, getWorkSchedules, saveWorkSchedule,
+  getBranchAttendanceModes, setBranchAttendanceMode,
   getPublicHolidays, createPublicHoliday, deletePublicHoliday,
   getAttendanceDevices, createAttendanceDevice, setAttendanceDeviceActive, deleteAttendanceDevice,
 } from '../../api';
@@ -270,6 +271,84 @@ function DeviceSection({ branches }) {
   );
 }
 
+const pgDateStr = (d) => (d && (typeof d === 'string' ? d : d.Time) ? String(typeof d === 'string' ? d : d.Time).slice(0, 10) : '');
+
+// Where each branch's attendance comes from. A branch without a kiosk sends a
+// fingerprint file once a month: in 'batch' mode its days after the last
+// import are not marked Alpa or judged, so the score is not wrecked while the
+// file is on its way. Each import moves "data lengkap s/d" forward by itself.
+function AttendanceSourceSection() {
+  const [rows, setRows] = useState([]);
+  const [edit, setEdit] = useState(null);
+  const [msg, setMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = () => getBranchAttendanceModes().then(r => setRows(r.data || [])).catch(() => {});
+  useEffect(() => { load(); }, []);
+
+  const save = async () => {
+    setMsg(''); setSaving(true);
+    try {
+      const r = await setBranchAttendanceMode(edit.id, {
+        mode: edit.mode,
+        data_through: edit.mode === 'batch' ? edit.data_through || '' : '',
+      });
+      setMsg(`Tersimpan untuk ${edit.name}. Evaluasi dihitung ulang sejak ${r.data?.reevaluated_from}.`);
+      setEdit(null);
+      load();
+    } catch (e) {
+      setMsg(e.response?.data?.error || 'Gagal menyimpan sumber absensi');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="card" style={{ marginBottom: '1.5rem' }}>
+      <h2 style={{ fontSize: '1.05rem', marginBottom: '0.5rem' }}>Sumber Absensi Cabang</h2>
+      <p style={{ fontSize: '0.85rem', color: '#667', marginTop: 0 }}>
+        Cabang <b>Sidik jari (impor berkala)</b>: hari setelah tanggal “data lengkap s/d” belum dinilai — tidak ditandai Alpa
+        dan tidak mengurangi skor sampai file sidik jari diimpor. Setiap impor memajukan tanggal itu secara otomatis.
+      </p>
+      {msg && <div style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>{msg}</div>}
+      <table>
+        <thead><tr><th>Cabang</th><th>Sumber</th><th>Data lengkap s/d</th><th></th></tr></thead>
+        <tbody>
+          {rows.map(b => edit?.id === b.id ? (
+            <tr key={b.id}>
+              <td>{b.name}</td>
+              <td>
+                <select value={edit.mode} onChange={e => setEdit({ ...edit, mode: e.target.value })}>
+                  <option value="live">Aplikasi / Face ID (langsung)</option>
+                  <option value="batch">Sidik jari (impor berkala)</option>
+                </select>
+              </td>
+              <td>
+                {edit.mode === 'batch'
+                  ? <input type="date" value={edit.data_through} onChange={e => setEdit({ ...edit, data_through: e.target.value })} />
+                  : <span style={{ color: '#bbb' }}>—</span>}
+              </td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                <button className="btn btn-primary btn-sm" onClick={save} disabled={saving}>{saving ? 'Menyimpan…' : 'Simpan'}</button>{' '}
+                <button className="btn btn-secondary btn-sm" onClick={() => setEdit(null)} disabled={saving}>Batal</button>
+              </td>
+            </tr>
+          ) : (
+            <tr key={b.id}>
+              <td>{b.name}</td>
+              <td>{b.attendance_mode === 'batch' ? <span className="badge">Sidik jari (impor berkala)</span> : <span style={{ color: '#999' }}>Langsung</span>}</td>
+              <td>{b.attendance_mode === 'batch' ? (pgDateStr(b.attendance_data_through) || <span style={{ color: '#a06800' }}>belum ada impor</span>) : '—'}</td>
+              <td style={{ textAlign: 'right' }}>
+                <RowActions items={[{ label: 'Ubah', onClick: () => setEdit({ id: b.id, name: b.name, mode: b.attendance_mode, data_through: pgDateStr(b.attendance_data_through) }) }]} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function AttendanceSettings() {
   const [branches, setBranches] = useState([]);
   useEffect(() => { getBranches().then(r => setBranches(r.data || [])).catch(() => {}); }, []);
@@ -281,6 +360,7 @@ export default function AttendanceSettings() {
         <Link to="/hr/attendance" className="btn btn-secondary">← Kembali ke Absensi</Link>
       </div>
       <ScheduleSection branches={branches} />
+      <AttendanceSourceSection />
       <HolidaySection />
       <DeviceSection branches={branches} />
     </>
