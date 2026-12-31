@@ -171,12 +171,18 @@ WHERE l.payroll_period_id = $1
 ORDER BY e.full_name;
 
 -- name: UpdatePayrollLineDeductions :exec
--- Re-derived attendance/leave deductions plus the amounts CalcLine derives
--- from the line's own inputs (see service.RefreshPeriodDeductions). The
--- reviewer-entered inputs (overtime days/hours, holiday days, bonus/allowance)
--- are left as they are.
+-- Re-derived attendance/leave deductions, the re-resolved score and grade with
+-- the component totals they move, plus the amounts CalcLine derives from the
+-- line's own inputs (see service.RefreshPeriodDeductions). The reviewer-entered
+-- inputs (overtime days/hours, holiday days) are left as they are.
 UPDATE payroll_lines
-SET overtime_amount          = sqlc.arg(overtime_amount),
+SET allowance_total          = sqlc.arg(allowance_total),
+    bonus_total              = sqlc.arg(bonus_total),
+    component_deduction_total = sqlc.arg(component_deduction_total),
+    performance_score        = sqlc.narg(performance_score),
+    performance_grade        = sqlc.narg(performance_grade),
+    grade_pay_percent        = sqlc.narg(grade_pay_percent),
+    overtime_amount          = sqlc.arg(overtime_amount),
     overtime_hourly_amount   = sqlc.arg(overtime_hourly_amount),
     public_holiday_amount    = sqlc.arg(public_holiday_amount),
     gross_pay                = sqlc.arg(gross_pay),

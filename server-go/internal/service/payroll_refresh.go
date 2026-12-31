@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"inventory-app/server-go/internal/db"
@@ -22,13 +24,20 @@ import (
 //   - half-day corrections (HalfDayDeductionForPeriod);
 //   - late arrival / early departure (AttendanceCutsForPeriod).
 //
-// The line's inputs are kept as they stand: reviewer-entered overtime days and
-// hours, holiday days and bonus/allowance amounts, components, grade, kasbon,
-// and the frozen daily, hourly and holiday rates. The amounts derived from them
-// (overtime, holiday uang makan, gross, net) are recomputed with CalcLine and
-// the current multipliers, exactly as reviewing the line does — so a line also
-// picks up a change to how CalcLine prices it. To rebuild a line from scratch
-// (new wage structure, grade scale or Service Charge pot), regenerate it.
+// The performance grade is re-resolved too (refreshLineGrade): the caller has
+// just re-evaluated the period's scores, and a grade left frozen would keep
+// paying a D for violations a correction already removed. When the tier moves,
+// the line's grade-linked components are re-priced from its wage structure, as
+// generation prices them; Service Charge shares are re-resolved on every
+// refresh, since a colleague's new grade moves everyone's share.
+//
+// The other inputs are kept as they stand: reviewer-entered overtime days and
+// hours, holiday days, components the grade does not touch (and grade-linked
+// ones while the tier holds), kasbon, and the frozen daily, hourly and holiday
+// rates. The amounts derived from them (overtime, holiday uang makan, gross,
+// net) are recomputed with CalcLine and the current multipliers, exactly as
+// reviewing the line does — so a line also picks up a change to how CalcLine
+// prices it. To rebuild a line from scratch (new wage structure), regenerate it.
 
 // LineDeductions are the attendance/leave-derived figures of a payroll line.
 type LineDeductions struct {
@@ -54,13 +63,124 @@ type LineRefreshResult struct {
 	EmployeeName string      `json:"employee_name"`
 	NetBefore    int64       `json:"net_before"`
 	NetAfter     int64       `json:"net_after"`
+	// GradeBefore/GradeAfter are the tier labels ("" = no score, paid in full).
+	GradeBefore string `json:"grade_before"`
+	GradeAfter  string `json:"grade_after"`
 	// Unreviewed: the line had been reviewed and its net pay moved, so the
 	// review was opened again — the reviewer signed off on other numbers.
 	Unreviewed bool `json:"unreviewed"`
 }
 
-// Changed reports whether net pay moved.
-func (r LineRefreshResult) Changed() bool { return r.NetBefore != r.NetAfter }
+// Changed reports whether net pay or the grade moved.
+func (r LineRefreshResult) Changed() bool {
+	return r.NetBefore != r.NetAfter || r.GradeBefore != r.GradeAfter
+}
+
+// gradeRefresh is a line's re-resolved grade and the component totals it moves.
+type gradeRefresh struct {
+	Score                                          pgtype.Int4
+	Label                                          pgtype.Text
+	PayPercent                                     pgtype.Int4
+	AllowanceTotal, BonusTotal, ComponentDeduction int64
+}
+
+// sameTier reports whether a frozen grade (label, percent) is the tier given.
+func sameTier(label pgtype.Text, pct pgtype.Int4, tier *GradeTier) bool {
+	l, p := gradeSnapshot(tier)
+	return label == l && pct == p
+}
+
+// refreshLineGrade re-reads the line's score, resolves its tier and, where the
+// tier moved, re-prices the line's grade-linked component snapshots from its
+// wage structure exactly as GenerateLines does (rate × present days for
+// per_present_day, × the tier's percentage for that component). Service Charge
+// shares are always re-resolved. Totals move by the change in each touched
+// snapshot, so amounts the grade does not decide stay as the reviewer left them.
+func refreshLineGrade(ctx context.Context, qtx *db.Queries, l *db.ListPayrollLinesForRefreshRow, period *db.PayrollPeriod, grades GradeScale, sc *ServiceChargeResolver) (gradeRefresh, error) {
+	g := gradeRefresh{
+		Score:              l.PerformanceScore,
+		Label:              l.PerformanceGrade,
+		PayPercent:         l.GradePayPercent,
+		AllowanceTotal:     l.AllowanceTotal,
+		BonusTotal:         l.BonusTotal,
+		ComponentDeduction: l.ComponentDeductionTotal,
+	}
+
+	var score pgtype.Int4
+	if s, err := qtx.GetPerformanceScore(ctx, &db.GetPerformanceScoreParams{
+		EmployeeID: l.EmployeeID, PeriodMonth: period.PeriodMonth,
+	}); err == nil && s != nil {
+		score = pgtype.Int4{Int32: s.Score, Valid: true}
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return g, err
+	}
+	tier := grades.Resolve(score)
+	tierMoved := !sameTier(l.PerformanceGrade, l.GradePayPercent, tier)
+	g.Score = score
+	g.Label, g.PayPercent = gradeSnapshot(tier)
+
+	wageComps, err := qtx.ListEmployeeWageComponents(ctx, l.WageStructureID)
+	if err != nil {
+		return g, err
+	}
+	byID := make(map[[16]byte]*db.ListEmployeeWageComponentsRow, len(wageComps))
+	var presentDays int32
+	if tierMoved && anyPerPresentDay(wageComps) {
+		presentDays, err = qtx.CountPresentDays(ctx, &db.CountPresentDaysParams{
+			EmployeeID: l.EmployeeID, Date: period.StartDate, Date_2: period.EndDate,
+		})
+		if err != nil {
+			return g, err
+		}
+	}
+	for _, c := range wageComps {
+		byID[c.WageComponentID.Bytes] = c
+	}
+
+	snaps, err := qtx.ListPayrollLineComponents(ctx, l.ID)
+	if err != nil {
+		return g, err
+	}
+	for _, s := range snaps {
+		c, ok := byID[s.WageComponentID.Bytes]
+		if !ok {
+			continue // not on the line's wage structure: nothing to re-derive from
+		}
+		amt := s.Amount
+		share, isPool, err := sc.Amount(ctx, l.BranchID, l.EmployeeID, c.WageComponentID)
+		if err != nil {
+			return g, err
+		}
+		switch {
+		case isPool:
+			amt = share
+		case c.ComponentGradeLinked && tierMoved:
+			amt = GradedComponentAmount(EffectiveComponentAmount(c.ComponentCalcMethod, c.Amount, presentDays),
+				true, tier, c.WageComponentID)
+		default:
+			continue
+		}
+		if amt == s.Amount {
+			continue
+		}
+		if err := qtx.UpdatePayrollLineComponentAmount(ctx, &db.UpdatePayrollLineComponentAmountParams{
+			Amount: amt, ID: s.ID,
+		}); err != nil {
+			return g, err
+		}
+		delta := amt - s.Amount
+		switch s.Type {
+		case ComponentTypeAllowance:
+			g.AllowanceTotal += delta
+		case ComponentTypeBonus:
+			g.BonusTotal += delta
+		case ComponentTypeDeduction:
+			g.ComponentDeduction += delta
+		}
+		// daily_allowance: paid in cash outside payroll, snapshot only.
+	}
+	return g, nil
+}
 
 // DeriveLineDeductions computes the attendance/leave deductions for one
 // employee over [start, end] at the line's frozen rates, from the current
@@ -107,10 +227,11 @@ func DeriveLineDeductions(ctx context.Context, qtx *db.Queries, employeeID, bran
 	return d, nil
 }
 
-// RefreshPeriodDeductions re-derives the attendance/leave deductions of every
-// line of an open period and writes the ones that changed. A reviewed line
-// whose net pay moves is opened for review again. Requires a transaction; the
-// caller checks the period is open.
+// RefreshPeriodDeductions re-derives the attendance/leave deductions and the
+// performance grade of every line of an open period and writes the ones that
+// changed. A reviewed line whose net pay moves is opened for review again.
+// Requires a transaction; the caller checks the period is open and has run
+// RefreshPeriodScores first, so the grade follows freshly evaluated scores.
 func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.PayrollPeriod) ([]LineRefreshResult, error) {
 	lines, err := qtx.ListPayrollLinesForRefresh(ctx, period.ID)
 	if err != nil {
@@ -120,9 +241,22 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 	if err != nil {
 		return nil, err
 	}
+	grades, err := LoadGradeScale(ctx, qtx)
+	if err != nil {
+		return nil, err
+	}
+	// Built after the scores were refreshed, so shares weigh the new grades.
+	scPools, err := NewServiceChargeResolver(ctx, qtx, period)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]LineRefreshResult, 0, len(lines))
 	for _, l := range lines {
 		d, err := DeriveLineDeductions(ctx, qtx, l.EmployeeID, l.BranchID, period.StartDate, period.EndDate, l.DailyRate, l.OvertimeHourlyRate)
+		if err != nil {
+			return nil, err
+		}
+		g, err := refreshLineGrade(ctx, qtx, l, period, grades, scPools)
 		if err != nil {
 			return nil, err
 		}
@@ -136,9 +270,9 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			PublicHolidayRate:       l.PublicHolidayRate,
 			OvertimeMultiplier:      mult.Overtime,
 			HolidayMultiplier:       mult.Holiday,
-			AllowanceTotal:          l.AllowanceTotal,
-			BonusTotal:              l.BonusTotal,
-			ComponentDeductionTotal: l.ComponentDeductionTotal,
+			AllowanceTotal:          g.AllowanceTotal,
+			BonusTotal:              g.BonusTotal,
+			ComponentDeductionTotal: g.ComponentDeduction,
 			KasbonDeduction:         l.KasbonDeduction,
 			UnpaidLeaveDeduction:    d.UnpaidLeaveDeduction,
 			HalfDayDeduction:        d.HalfDayDeduction,
@@ -148,9 +282,16 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 		res := LineRefreshResult{
 			LineID: l.ID, EmployeeID: l.EmployeeID, EmployeeName: l.EmployeeName,
 			NetBefore: l.NetPay, NetAfter: net,
+			GradeBefore: l.PerformanceGrade.String, GradeAfter: g.Label.String,
 		}
 
-		same := l.OvertimeAmount == calc.OvertimeAmount &&
+		same := l.AllowanceTotal == g.AllowanceTotal &&
+			l.BonusTotal == g.BonusTotal &&
+			l.ComponentDeductionTotal == g.ComponentDeduction &&
+			l.PerformanceScore == g.Score &&
+			l.PerformanceGrade == g.Label &&
+			l.GradePayPercent == g.PayPercent &&
+			l.OvertimeAmount == calc.OvertimeAmount &&
 			l.OvertimeHourlyAmount == calc.OvertimeHourlyAmount &&
 			l.PublicHolidayAmount == calc.PublicHolidayAmount &&
 			l.GrossPay == calc.GrossPay &&
@@ -164,24 +305,30 @@ func RefreshPeriodDeductions(ctx context.Context, qtx *db.Queries, period *db.Pa
 			l.NetPay == net
 		if !same {
 			if err := qtx.UpdatePayrollLineDeductions(ctx, &db.UpdatePayrollLineDeductionsParams{
-				OvertimeAmount:         calc.OvertimeAmount,
-				OvertimeHourlyAmount:   calc.OvertimeHourlyAmount,
-				PublicHolidayAmount:    calc.PublicHolidayAmount,
-				GrossPay:               calc.GrossPay,
-				UnpaidLeaveDays:        int32(d.UnpaidLeaveDays),
-				UnpaidLeaveDeduction:   d.UnpaidLeaveDeduction,
-				AlphaUnpaidDays:        int32(d.AlphaUnpaidDays),
-				AlphaDeduction:         d.AlphaDeduction,
-				HalfDayHours:           NumericFromFloat(d.HalfDayHours),
-				HalfDayDeduction:       d.HalfDayDeduction,
-				AttendanceCutMinutes:   int32(d.AttendanceCutMinutes),
-				AttendanceCutDeduction: d.AttendanceCutDeduction,
-				NetPay:                 net,
-				ID:                     l.ID,
+				AllowanceTotal:          g.AllowanceTotal,
+				BonusTotal:              g.BonusTotal,
+				ComponentDeductionTotal: g.ComponentDeduction,
+				PerformanceScore:        g.Score,
+				PerformanceGrade:        g.Label,
+				GradePayPercent:         g.PayPercent,
+				OvertimeAmount:          calc.OvertimeAmount,
+				OvertimeHourlyAmount:    calc.OvertimeHourlyAmount,
+				PublicHolidayAmount:     calc.PublicHolidayAmount,
+				GrossPay:                calc.GrossPay,
+				UnpaidLeaveDays:         int32(d.UnpaidLeaveDays),
+				UnpaidLeaveDeduction:    d.UnpaidLeaveDeduction,
+				AlphaUnpaidDays:         int32(d.AlphaUnpaidDays),
+				AlphaDeduction:          d.AlphaDeduction,
+				HalfDayHours:            NumericFromFloat(d.HalfDayHours),
+				HalfDayDeduction:        d.HalfDayDeduction,
+				AttendanceCutMinutes:    int32(d.AttendanceCutMinutes),
+				AttendanceCutDeduction:  d.AttendanceCutDeduction,
+				NetPay:                  net,
+				ID:                      l.ID,
 			}); err != nil {
 				return nil, err
 			}
-			if l.Reviewed && res.Changed() {
+			if l.Reviewed && res.NetBefore != res.NetAfter {
 				if _, err := qtx.UnreviewPayrollLine(ctx, l.ID); err != nil {
 					return nil, err
 				}

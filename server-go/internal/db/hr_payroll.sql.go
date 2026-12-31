@@ -1553,45 +1553,63 @@ func (q *Queries) UpdatePayrollLineComponentAmount(ctx context.Context, arg *Upd
 
 const updatePayrollLineDeductions = `-- name: UpdatePayrollLineDeductions :exec
 UPDATE payroll_lines
-SET overtime_amount          = $1,
-    overtime_hourly_amount   = $2,
-    public_holiday_amount    = $3,
-    gross_pay                = $4,
-    unpaid_leave_days        = $5,
-    unpaid_leave_deduction   = $6,
-    alpha_unpaid_days        = $7,
-    alpha_deduction          = $8,
-    half_day_hours           = $9,
-    half_day_deduction       = $10,
-    attendance_cut_minutes   = $11,
-    attendance_cut_deduction = $12,
-    net_pay                  = $13
-WHERE id = $14
+SET allowance_total          = $1,
+    bonus_total              = $2,
+    component_deduction_total = $3,
+    performance_score        = $4,
+    performance_grade        = $5,
+    grade_pay_percent        = $6,
+    overtime_amount          = $7,
+    overtime_hourly_amount   = $8,
+    public_holiday_amount    = $9,
+    gross_pay                = $10,
+    unpaid_leave_days        = $11,
+    unpaid_leave_deduction   = $12,
+    alpha_unpaid_days        = $13,
+    alpha_deduction          = $14,
+    half_day_hours           = $15,
+    half_day_deduction       = $16,
+    attendance_cut_minutes   = $17,
+    attendance_cut_deduction = $18,
+    net_pay                  = $19
+WHERE id = $20
 `
 
 type UpdatePayrollLineDeductionsParams struct {
-	OvertimeAmount         int64          `json:"overtime_amount"`
-	OvertimeHourlyAmount   int64          `json:"overtime_hourly_amount"`
-	PublicHolidayAmount    int64          `json:"public_holiday_amount"`
-	GrossPay               int64          `json:"gross_pay"`
-	UnpaidLeaveDays        int32          `json:"unpaid_leave_days"`
-	UnpaidLeaveDeduction   int64          `json:"unpaid_leave_deduction"`
-	AlphaUnpaidDays        int32          `json:"alpha_unpaid_days"`
-	AlphaDeduction         int64          `json:"alpha_deduction"`
-	HalfDayHours           pgtype.Numeric `json:"half_day_hours"`
-	HalfDayDeduction       int64          `json:"half_day_deduction"`
-	AttendanceCutMinutes   int32          `json:"attendance_cut_minutes"`
-	AttendanceCutDeduction int64          `json:"attendance_cut_deduction"`
-	NetPay                 int64          `json:"net_pay"`
-	ID                     pgtype.UUID    `json:"id"`
+	AllowanceTotal          int64          `json:"allowance_total"`
+	BonusTotal              int64          `json:"bonus_total"`
+	ComponentDeductionTotal int64          `json:"component_deduction_total"`
+	PerformanceScore        pgtype.Int4    `json:"performance_score"`
+	PerformanceGrade        pgtype.Text    `json:"performance_grade"`
+	GradePayPercent         pgtype.Int4    `json:"grade_pay_percent"`
+	OvertimeAmount          int64          `json:"overtime_amount"`
+	OvertimeHourlyAmount    int64          `json:"overtime_hourly_amount"`
+	PublicHolidayAmount     int64          `json:"public_holiday_amount"`
+	GrossPay                int64          `json:"gross_pay"`
+	UnpaidLeaveDays         int32          `json:"unpaid_leave_days"`
+	UnpaidLeaveDeduction    int64          `json:"unpaid_leave_deduction"`
+	AlphaUnpaidDays         int32          `json:"alpha_unpaid_days"`
+	AlphaDeduction          int64          `json:"alpha_deduction"`
+	HalfDayHours            pgtype.Numeric `json:"half_day_hours"`
+	HalfDayDeduction        int64          `json:"half_day_deduction"`
+	AttendanceCutMinutes    int32          `json:"attendance_cut_minutes"`
+	AttendanceCutDeduction  int64          `json:"attendance_cut_deduction"`
+	NetPay                  int64          `json:"net_pay"`
+	ID                      pgtype.UUID    `json:"id"`
 }
 
-// Re-derived attendance/leave deductions plus the amounts CalcLine derives
-// from the line's own inputs (see service.RefreshPeriodDeductions). The
-// reviewer-entered inputs (overtime days/hours, holiday days, bonus/allowance)
-// are left as they are.
+// Re-derived attendance/leave deductions, the re-resolved score and grade with
+// the component totals they move, plus the amounts CalcLine derives from the
+// line's own inputs (see service.RefreshPeriodDeductions). The reviewer-entered
+// inputs (overtime days/hours, holiday days) are left as they are.
 func (q *Queries) UpdatePayrollLineDeductions(ctx context.Context, arg *UpdatePayrollLineDeductionsParams) error {
 	_, err := q.db.Exec(ctx, updatePayrollLineDeductions,
+		arg.AllowanceTotal,
+		arg.BonusTotal,
+		arg.ComponentDeductionTotal,
+		arg.PerformanceScore,
+		arg.PerformanceGrade,
+		arg.GradePayPercent,
 		arg.OvertimeAmount,
 		arg.OvertimeHourlyAmount,
 		arg.PublicHolidayAmount,

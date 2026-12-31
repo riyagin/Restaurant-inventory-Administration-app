@@ -467,9 +467,9 @@ func (h *PayrollHandler) RefreshDeductions(w http.ResponseWriter, r *http.Reques
 	defer tx.Rollback(ctx)
 	qtx := h.queries.WithTx(tx)
 
-	// Scores are re-evaluated too, so Evaluasi Karyawan matches the period's
-	// attendance; the grade frozen on each line is still the reviewer's (a new
-	// grade needs a per-line regenerate, as before).
+	// Scores are re-evaluated first, so Evaluasi Karyawan matches the period's
+	// attendance and each line's grade (re-resolved by RefreshPeriodDeductions)
+	// follows the fresh score.
 	if err := service.RefreshPeriodScores(ctx, qtx, period.PeriodMonth.Time); err != nil {
 		respondError(w, http.StatusInternalServerError, "gagal mengevaluasi ulang skor kinerja")
 		return
@@ -682,15 +682,15 @@ func (h *PayrollHandler) regenerateSingle(ctx context.Context, qtx *db.Queries, 
 		kasbonDeduction += ins.Amount
 	}
 
-		// Masa percobaan is paid in cash per day (service/probation.go): the
-		// base salary covers only the period days after probation, and the
-		// attendance-based cuts only look at those days.
-		pw, err := service.ProbationWindowForPeriod(ctx, qtx, empID, start, end)
-		if err != nil {
-			return err
-		}
-		baseSalary := service.ProratedBaseSalary(ws.BaseSalary, pw)
-		cutFrom := pw.PaidFrom
+	// Masa percobaan is paid in cash per day (service/probation.go): the
+	// base salary covers only the period days after probation, and the
+	// attendance-based cuts only look at those days.
+	pw, err := service.ProbationWindowForPeriod(ctx, qtx, empID, start, end)
+	if err != nil {
+		return err
+	}
+	baseSalary := service.ProratedBaseSalary(ws.BaseSalary, pw)
+	cutFrom := pw.PaidFrom
 
 	unpaidDays, unpaidDeduction, err := service.LeavePayCut(ctx, qtx, empID, cutFrom, end, ws.DailyRate)
 	if err != nil {

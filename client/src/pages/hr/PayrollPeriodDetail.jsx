@@ -146,7 +146,7 @@ export default function PayrollPeriodDetail() {
   };
 
   const doRefreshDeductions = async () => {
-    if (!window.confirm('Hitung ulang potongan libur, alpha, setengah hari, dan telat/pulang awal semua baris dari data kehadiran terbaru? Lembur, bonus, dan tunjangan hasil review tidak berubah. Baris yang sudah direview dan gaji bersihnya berubah akan dibuka kembali untuk direview.')) return;
+    if (!window.confirm('Hitung ulang potongan libur, alpha, setengah hari, dan telat/pulang awal semua baris dari data kehadiran terbaru, beserta skor dan grade kinerjanya? Jika grade berubah, komponen yang terkait grade dihitung ulang; Service Charge mengikuti grade terbaru. Lembur dan komponen lain hasil review tidak berubah. Baris yang sudah direview dan gaji bersihnya berubah akan dibuka kembali untuk direview.')) return;
     setBusy(true); setError(''); setRefreshResult(null);
     try {
       const { data } = await refreshPayrollDeductions(id);
@@ -374,8 +374,16 @@ export default function PayrollPeriodDetail() {
               <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
                 {refreshResult.changed.map((c) => (
                   <li key={c.line_id}>
-                    {c.employee_name}: {fmtIDR(c.net_before)} → <strong>{fmtIDR(c.net_after)}</strong>
-                    {' '}({c.net_after > c.net_before ? '+' : '−'}{fmtIDR(Math.abs(c.net_after - c.net_before))})
+                    {c.employee_name}:
+                    {c.grade_before !== c.grade_after && (
+                      <> grade {c.grade_before || '–'} → <strong>{c.grade_after || '–'}</strong>{c.net_after !== c.net_before && ','}</>
+                    )}
+                    {c.net_after !== c.net_before && (
+                      <>
+                        {' '}{fmtIDR(c.net_before)} → <strong>{fmtIDR(c.net_after)}</strong>
+                        {' '}({c.net_after > c.net_before ? '+' : '−'}{fmtIDR(Math.abs(c.net_after - c.net_before))})
+                      </>
+                    )}
                     {c.unreviewed && <span style={{ color: '#b26a00' }}> · perlu review ulang</span>}
                   </li>
                 ))}
