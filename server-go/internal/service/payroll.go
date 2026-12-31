@@ -291,12 +291,12 @@ type PayrollMultipliers struct {
 }
 
 // LoadMultipliers reads the singleton payroll_settings row and returns its
-// multipliers as float64. Falls back to 1.5 / 2.0 when the row is missing.
+// multipliers as float64. Falls back to 2.5 / 2.0 when the row is missing.
 func LoadMultipliers(ctx context.Context, qtx *db.Queries) (PayrollMultipliers, error) {
 	s, err := qtx.GetPayrollSettings(ctx)
 	if err != nil {
 		if isNoRows(err) {
-			return PayrollMultipliers{Overtime: 1.5, Holiday: 2.0}, nil
+			return PayrollMultipliers{Overtime: 2.5, Holiday: 2.0}, nil
 		}
 		return PayrollMultipliers{}, err
 	}
