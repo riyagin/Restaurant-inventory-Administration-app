@@ -329,7 +329,7 @@ func main() {
 					paid = (14*60 - (8*60 + 30)) + (22*60 - (16*60 + 30)) // 08:30–14:00 + 16:30–22:00
 				}
 				m := 0
-				if st.IsLate {
+				if st.IsLate && st.LateMinutes > service.AttendanceCutLateFreeMinutes {
 					m += service.RoundUpToBlock(st.LateMinutes, service.AttendanceCutBlockMinutes)
 				}
 				if st.IsEarlyLeave {

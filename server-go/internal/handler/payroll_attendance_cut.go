@@ -66,6 +66,7 @@ func (h *PayrollHandler) GetLineAttendanceCuts(w http.ResponseWriter, r *http.Re
 		"employee_code":       emp.EmployeeCode,
 		"daily_rate":          line.DailyRate,
 		"block_minutes":       service.AttendanceCutBlockMinutes,
+		"late_free_minutes":   service.AttendanceCutLateFreeMinutes,
 		"branch_paid_minutes": sched.WorkEndMinutes - sched.WorkStartMinutes,
 		"line_minutes":        line.AttendanceCutMinutes,
 		"line_amount":         line.AttendanceCutDeduction,
@@ -184,6 +185,7 @@ func (h *PayrollHandler) SimulateAttendanceCut(w http.ResponseWriter, r *http.Re
 	respondJSON(w, http.StatusOK, map[string]any{
 		"paid_minutes":        paid,
 		"block_minutes":       service.AttendanceCutBlockMinutes,
+		"late_free_minutes":   service.AttendanceCutLateFreeMinutes,
 		"is_late":             st.IsLate,
 		"late_minutes":        st.LateMinutes,
 		"is_early_leave":      st.IsEarlyLeave,

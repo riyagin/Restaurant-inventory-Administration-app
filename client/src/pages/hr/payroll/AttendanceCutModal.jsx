@@ -34,7 +34,8 @@ export function AttendanceCutModal({ lineId, onClose }) {
           {data && (
             <>
               <p style={{ margin: '0 0 12px', fontSize: 13, color: '#556' }}>
-                Menit telat dan menit pulang awal masing-masing dibulatkan ke atas per {data.block_minutes} menit,
+                Telat sampai {data.late_free_minutes} menit dari jam masuk shift tidak memotong upah (hanya poin kinerja);
+                lewat dari itu seluruh menit telat dihitung. Menit telat dan menit pulang awal masing-masing dibulatkan ke atas per {data.block_minutes} menit,
                 lalu dihargai upah harian × menit ÷ panjang shift hari itu (maks. satu hari).
                 Hari tanpa shift memakai jam cabang ({(data.branch_paid_minutes / 60).toLocaleString('id-ID')} jam).
               </p>

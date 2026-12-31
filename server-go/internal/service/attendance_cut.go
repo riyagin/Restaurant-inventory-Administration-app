@@ -20,6 +20,14 @@ import (
 // past the grace window is not free, and an early exit of 16 minutes costs 30.
 const AttendanceCutBlockMinutes = 15
 
+// AttendanceCutLateFreeMinutes is how late (counted from the shift start) an
+// arrival may be before it costs pay: 30 minutes plus the 5-minute grace. Up to
+// and including this, lateness only costs performance points (the 'late'
+// policies) — the wage is untouched. Beyond it, the whole lateness is cut, from
+// the shift start, so 36 minutes late costs 45 minutes of pay. Early departures
+// are not affected by this allowance.
+const AttendanceCutLateFreeMinutes = 30 + 5
+
 // RoundUpToBlock rounds a positive minute count up to a whole multiple of block.
 // Zero and negative inputs return 0; a non-positive block means "per minute".
 func RoundUpToBlock(minutes, block int) int {
@@ -47,6 +55,8 @@ type AttendanceCutResult struct {
 //	cut_minutes = min(roundUp(late) + roundUp(early), paid_minutes)
 //	amount      = round(daily_rate × cut_minutes / paid_minutes)
 //
+// where late counts only when it exceeds AttendanceCutLateFreeMinutes.
+//
 // lateMinutes / earlyMinutes must already be 0 when the day was inside its grace
 // (the attendance flags decide that, see ComputeAnomalies). Priced per minute of
 // the day's own paid length rather than through a rounded hourly rate, so a full
@@ -54,6 +64,9 @@ type AttendanceCutResult struct {
 func ComputeAttendanceCut(dailyRate int64, paidMinutes, lateMinutes, earlyMinutes int) AttendanceCutResult {
 	if paidMinutes <= 0 {
 		paidMinutes = 8 * 60
+	}
+	if lateMinutes <= AttendanceCutLateFreeMinutes {
+		lateMinutes = 0
 	}
 	r := AttendanceCutResult{
 		LateCutMinutes:  RoundUpToBlock(lateMinutes, AttendanceCutBlockMinutes),

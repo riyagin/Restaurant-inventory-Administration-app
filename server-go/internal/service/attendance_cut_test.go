@@ -31,10 +31,15 @@ func TestComputeAttendanceCut(t *testing.T) {
 		wantCapped        bool
 	}{
 		{"on time", eightHours, 0, 0, 0, 0, false},
-		{"6 min late rounds to one block", eightHours, 6, 0, 15, 1_875, false},
+		{"6 min late costs no pay", eightHours, 6, 0, 0, 0, false},
+		{"30 min late costs no pay", eightHours, 30, 0, 0, 0, false},
+		{"35 min late (30 + grace) still costs no pay", eightHours, 35, 0, 0, 0, false},
+		{"36 min late cuts the whole lateness, rounded", eightHours, 36, 0, 45, 5_625, false},
 		{"2h late", eightHours, 120, 0, 120, 15_000, false},
 		{"2h early costs the same as 2h late", eightHours, 0, 120, 120, 15_000, false},
-		{"each end rounds on its own", eightHours, 10, 25, 15 + 30, 5_625, false},
+		{"early leave has no free allowance", eightHours, 0, 10, 15, 1_875, false},
+		{"each end rounds on its own", eightHours, 40, 25, 45 + 30, 9_375, false},
+		{"free lateness leaves the early cut alone", eightHours, 20, 25, 30, 3_750, false},
 		{"scan in and leave costs the whole day", eightHours, 0, 479, 480, 60_000, false},
 		{"late and early together never exceed the day", eightHours, 200, 400, 480, 60_000, true},
 		{"11h shift prices per its own length", 660, 60, 0, 60, 5_455, false},

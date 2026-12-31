@@ -173,7 +173,7 @@ export default function AttendanceCutSimulator() {
               </tbody>
             </table>
             <p style={{ margin: '12px 0 0', fontSize: 12, color: '#889' }}>
-              Setiap ujung hari dibulatkan ke atas per {result.block_minutes} menit secara terpisah. Hari yang dikoreksi menjadi setengah hari tidak dihitung di sini — dipotong lewat Potongan Setengah Hari.
+              Telat sampai {result.late_free_minutes} menit dari jam masuk shift tidak memotong upah (hanya poin kinerja); lewat dari itu seluruh menit telat dihitung. Setiap ujung hari dibulatkan ke atas per {result.block_minutes} menit secara terpisah. Hari yang dikoreksi menjadi setengah hari tidak dihitung di sini — dipotong lewat Potongan Setengah Hari.
             </p>
           </>
         )}

@@ -661,11 +661,11 @@ type want struct {
 
 // Expected October lines, computed from the policy by hand.
 // Period 26 Sep – 25 Oct = 30 days; holidays 1 Oct (Thu) and 10 Oct (Sat).
-// Late pay cut: 15 or 5 min → one 15-min block of a 480-min day =
-// 100.000 × 15 / 480 = 3.125 per day.
+// Late pay cut: none — 15 or 5 min is within the 35-minute free allowance
+// (service.AttendanceCutLateFreeMinutes); the lateness costs points only.
 var wants = map[string]want{
 	"E01": {"A", scAmount, kjAmount, jbAmount, 28 * mealRate, 0, mealRate, 0, 0, 0, 0},
-	"E02": {"B", 500_000, 0, 0, 28 * mealRate, 0, mealRate, 0, 0, 0, 4 * 3_125},
+	"E02": {"B", 500_000, 0, 0, 28 * mealRate, 0, mealRate, 0, 0, 0, 0},
 	"E03": {"B", 500_000, 0, 0, 27 * mealRate, 0, mealRate, 0, 0, 0, 0},
 	"E04": {"C", 0, 0, 0, 26 * mealRate, 0, mealRate, 0, 0, 0, 0},
 	"E05": {"B", 500_000, 0, 0, 26 * mealRate, 0, mealRate, 0, 2, dailyRate + 2*dailyRate, 0},
