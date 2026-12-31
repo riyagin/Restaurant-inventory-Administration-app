@@ -34,7 +34,7 @@ export const SORT_COLUMNS = {
   base_salary:            { numeric: true,  get: (l) => numVal(l.base_salary) },
   allowance_total:        { numeric: true,  get: (l) => numVal(l.allowance_total) },
   bonus_total:            { numeric: true,  get: (l) => numVal(l.bonus_total) },
-  overtime:               { numeric: true,  get: (l) => numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount) + numVal(l.public_holiday_amount) },
+  overtime:               { numeric: true,  get: (l) => numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount) },
   kasbon_deduction:       { numeric: true,  get: (l) => numVal(l.kasbon_deduction) },
   unpaid_leave_deduction: { numeric: true,  get: (l) => numVal(l.unpaid_leave_deduction) },
   attendance_cut_deduction: { numeric: true, get: (l) => numVal(l.attendance_cut_deduction) },
@@ -70,12 +70,15 @@ export function calcAmounts(line, mult, overtimeDays, overtimeHours, holidayDays
   if (!line || !mult) return null;
   const overtimeAmt = Math.round(Number(overtimeDays) * Number(line.daily_rate) * mult.overtime);
   const overtimeHourlyAmt = Math.round(Number(overtimeHours) * Number(line.overtime_hourly_rate) * mult.overtime);
-  const holidayAmt = Math.round(Number(holidayDays) * Number(line.daily_rate) * mult.holiday);
+  // A holiday worked pays a normal day; its uang makan is doubled and the extra
+  // (days × uang makan × (multiplier − 1)) is handed out in cash — outside gross/net.
+  // Mirrors service.HolidayMealExtra.
+  const holidayAmt = Math.round(Number(holidayDays) * Number(line.public_holiday_rate || 0) * Math.max(mult.holiday - 1, 0));
   const allowTotal = components.filter(c => c.type === 'allowance').reduce((s, c) => s + (Number(c.amount) || 0), 0);
   const bonusTotal = components.filter(c => c.type === 'bonus').reduce((s, c) => s + (Number(c.amount) || 0), 0);
   // daily_allowance is paid in cash, outside gross/net.
-  const dailyPaidTotal = components.filter(c => c.type === 'daily_allowance').reduce((s, c) => s + (Number(c.amount) || 0), 0);
-  const gross = Number(line.base_salary) + allowTotal + bonusTotal + overtimeAmt + overtimeHourlyAmt + holidayAmt;
+  const dailyPaidTotal = components.filter(c => c.type === 'daily_allowance').reduce((s, c) => s + (Number(c.amount) || 0), 0) + holidayAmt;
+  const gross = Number(line.base_salary) + allowTotal + bonusTotal + overtimeAmt + overtimeHourlyAmt;
   const net = gross - Number(line.component_deduction_total) - Number(line.kasbon_deduction) - Number(line.unpaid_leave_deduction) - Number(line.half_day_deduction || 0) - Number(line.attendance_cut_deduction || 0);
   return { overtimeAmt, overtimeHourlyAmt, holidayAmt, gross, net, dailyPaidTotal };
 }

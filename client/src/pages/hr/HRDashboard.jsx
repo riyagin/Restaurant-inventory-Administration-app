@@ -65,6 +65,7 @@ const groups = (approver) => [
       { to: '/hr/positions', icon: '🏷️', label: 'Jabatan', desc: 'Katalog jabatan' },
       { to: '/hr/wage-components', icon: '🧮', label: 'Komponen Gaji & Grade', desc: 'Tunjangan, potongan & skala grade kinerja' },
       { to: '/hr/wage-templates', icon: '📋', label: 'Template Gaji Jabatan', desc: 'Gaji pokok & komponen per jabatan' },
+      { to: '/hr/overtime-settings', icon: '⏱️', label: 'Pengaturan Lembur', desc: 'Pengali bayaran lembur' },
       { to: '/hr/attendance/settings', icon: '⚙️', label: 'Pengaturan Absensi', desc: 'Jadwal kerja & hari libur' },
       { to: '/hr/performance/policies', icon: '⚖️', label: 'Kebijakan Kinerja', desc: 'Aturan pelanggaran & poin' },
     ],

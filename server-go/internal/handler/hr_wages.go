@@ -324,6 +324,7 @@ type wageStructureView struct {
 	*db.WageStructure
 	Components []*db.ListEmployeeWageComponentsRow `json:"components"`
 	Thr        *thrPreview                         `json:"thr,omitempty"`
+	Overtime   *overtimePreview                    `json:"overtime,omitempty"`
 }
 
 // thrPreview is the computed THR entitlement shown on the wage structure, measured as
@@ -378,7 +379,11 @@ func (h *HRWagesHandler) GetCurrentWage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	respondJSON(w, http.StatusOK, wageStructureView{WageStructure: ws, Components: comps, Thr: h.thrForStructure(ctx, empID, ws)})
+	view := wageStructureView{WageStructure: ws, Components: comps, Thr: h.thrForStructure(ctx, empID, ws)}
+	if emp, err := h.queries.GetEmployeeByID(ctx, empID); err == nil {
+		view.Overtime = h.overtimeForStructure(ctx, emp, ws)
+	}
+	respondJSON(w, http.StatusOK, view)
 }
 
 // thrForStructure computes the current THR entitlement for the given open wage

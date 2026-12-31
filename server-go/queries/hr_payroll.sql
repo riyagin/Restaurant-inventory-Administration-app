@@ -5,6 +5,14 @@ SELECT id, overtime_multiplier, holiday_multiplier
 FROM payroll_settings
 WHERE id = 1;
 
+-- name: UpdatePayrollOvertimeMultiplier :one
+-- Upsert: the singleton is seeded by migration 012, but a missing row must not
+-- make the save silently do nothing.
+INSERT INTO payroll_settings (id, overtime_multiplier)
+VALUES (1, sqlc.arg(overtime_multiplier))
+ON CONFLICT (id) DO UPDATE SET overtime_multiplier = EXCLUDED.overtime_multiplier
+RETURNING id, overtime_multiplier, holiday_multiplier;
+
 -- ── Payroll Periods ──────────────────────────────────────────────────────────
 
 -- name: CreatePayrollPeriod :one
@@ -152,6 +160,36 @@ RETURNING *;
 
 -- name: DeletePayrollLine :exec
 DELETE FROM payroll_lines WHERE id = $1;
+
+-- name: ListPayrollLinesForRefresh :many
+-- Every line of a period with the employee's name and branch, for re-deriving
+-- the attendance/leave deductions from the current records.
+SELECT l.*, e.full_name AS employee_name, e.branch_id
+FROM payroll_lines l
+JOIN employees e ON e.id = l.employee_id
+WHERE l.payroll_period_id = $1
+ORDER BY e.full_name;
+
+-- name: UpdatePayrollLineDeductions :exec
+-- Re-derived attendance/leave deductions plus the amounts CalcLine derives
+-- from the line's own inputs (see service.RefreshPeriodDeductions). The
+-- reviewer-entered inputs (overtime days/hours, holiday days, bonus/allowance)
+-- are left as they are.
+UPDATE payroll_lines
+SET overtime_amount          = sqlc.arg(overtime_amount),
+    overtime_hourly_amount   = sqlc.arg(overtime_hourly_amount),
+    public_holiday_amount    = sqlc.arg(public_holiday_amount),
+    gross_pay                = sqlc.arg(gross_pay),
+    unpaid_leave_days        = sqlc.arg(unpaid_leave_days),
+    unpaid_leave_deduction   = sqlc.arg(unpaid_leave_deduction),
+    alpha_unpaid_days        = sqlc.arg(alpha_unpaid_days),
+    alpha_deduction          = sqlc.arg(alpha_deduction),
+    half_day_hours           = sqlc.arg(half_day_hours),
+    half_day_deduction       = sqlc.arg(half_day_deduction),
+    attendance_cut_minutes   = sqlc.arg(attendance_cut_minutes),
+    attendance_cut_deduction = sqlc.arg(attendance_cut_deduction),
+    net_pay                  = sqlc.arg(net_pay)
+WHERE id = sqlc.arg(id);
 
 -- ── Payroll Line Components ──────────────────────────────────────────────────
 

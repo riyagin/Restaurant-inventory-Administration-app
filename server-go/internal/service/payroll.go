@@ -156,14 +156,19 @@ type CalcLineResult struct {
 //
 //	overtime_amount        = round(overtime_days × daily_rate × overtime_multiplier)
 //	overtime_hourly_amount = round(overtime_hours × overtime_hourly_rate × overtime_multiplier)
-//	public_holiday_amount  = round(public_holiday_days × public_holiday_rate × holiday_multiplier)
+//	public_holiday_amount  = round(public_holiday_days × public_holiday_rate × (holiday_multiplier − 1))
 //
-// public_holiday_rate is the daily uang makan (Insentif Libur Nasional = 2× uang
-// makan, Kebijakan HRD II.8); lines generated before migration 088 carry their
-// daily rate there.
+// A national or calendar holiday worked is paid as a normal day; only its uang
+// makan is doubled (holiday_multiplier, 2), and that is handed out in cash on
+// the day like every other day's uang makan. public_holiday_rate is the daily
+// uang makan. The day's normal 1× is already in the daily_allowance component
+// (a worked holiday is a present day), so public_holiday_amount is the extra
+// cash on top — informational, like daily_allowance: it never enters gross or
+// net, the payslip lists it with the cash-paid items, and the payroll poster
+// books it with the month's uang makan (PostDailyAllowancePeriod).
 //
 //	gross_pay = base_salary + allowance_total + bonus_total + overtime_amount
-//	            + overtime_hourly_amount + public_holiday_amount
+//	            + overtime_hourly_amount
 //	net_pay   = gross_pay − component_deduction_total − kasbon_deduction − unpaid_leave_deduction
 //	            − half_day_deduction − attendance_cut_deduction
 //
@@ -173,10 +178,10 @@ type CalcLineResult struct {
 func CalcLine(in CalcLineInput) CalcLineResult {
 	overtime := roundHalfUp(in.OvertimeDays * float64(in.DailyRate) * in.OvertimeMultiplier)
 	overtimeHourly := roundHalfUp(in.OvertimeHours * float64(in.OvertimeHourlyRate) * in.OvertimeMultiplier)
-	holiday := roundHalfUp(in.PublicHolidayDays * float64(in.PublicHolidayRate) * in.HolidayMultiplier)
+	holiday := HolidayMealExtra(in.PublicHolidayDays, in.PublicHolidayRate, in.HolidayMultiplier)
 
-	gross := in.BaseSalary + in.AllowanceTotal + in.BonusTotal + overtime + overtimeHourly + holiday
-	net := gross - in.ComponentDeductionTotal - in.KasbonDeduction - in.UnpaidLeaveDeduction - in.HalfDayDeduction - in.AttendanceCutDeduction
+	gross := in.BaseSalary + in.AllowanceTotal + in.BonusTotal + overtime + overtimeHourly
+	net := NetPay(gross, in.ComponentDeductionTotal, in.KasbonDeduction, in.UnpaidLeaveDeduction, in.HalfDayDeduction, in.AttendanceCutDeduction)
 
 	return CalcLineResult{
 		OvertimeAmount:       overtime,
@@ -185,6 +190,22 @@ func CalcLine(in CalcLineInput) CalcLineResult {
 		GrossPay:             gross,
 		NetPay:               net,
 	}
+}
+
+// HolidayMealExtra is the extra uang makan handed out in cash for holidays
+// worked: days × daily uang makan × (multiplier − 1). Paid outside payroll.
+func HolidayMealExtra(days float64, mealRate int64, multiplier float64) int64 {
+	extra := multiplier - 1
+	if extra <= 0 {
+		return 0
+	}
+	return roundHalfUp(days * float64(mealRate) * extra)
+}
+
+// NetPay is CalcLine's net-pay formula on its own, for paths that change only
+// the deductions of a line and keep its gross (RefreshPeriodDeductions).
+func NetPay(gross, componentDeduction, kasbon, unpaidLeave, halfDay, attendanceCut int64) int64 {
+	return gross - componentDeduction - kasbon - unpaidLeave - halfDay - attendanceCut
 }
 
 // StandardDailyHours returns the standard work hours per day implied by a branch's

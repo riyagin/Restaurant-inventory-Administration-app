@@ -425,6 +425,81 @@ func (h *PayrollHandler) RegenerateLine(w http.ResponseWriter, r *http.Request) 
 	respondJSON(w, http.StatusOK, line)
 }
 
+// RefreshDeductions — POST /api/hr/payroll/periods/{id}/refresh-deductions
+//
+// Re-derives every line's attendance/leave deductions (leave, Alpha, half day,
+// late/early) from the current records, so corrections made on other pages
+// after generation reach the lines. Reviewer edits are kept; a reviewed line
+// whose net pay moves is opened for review again. See service/payroll_refresh.go.
+func (h *PayrollHandler) RefreshDeductions(w http.ResponseWriter, r *http.Request) {
+	id, err := parseUUID(chi.URLParam(r, "id"))
+	if err != nil {
+		respondError(w, http.StatusBadRequest, "ID tidak valid")
+		return
+	}
+	ctx := r.Context()
+	pgID := pgtype.UUID{Bytes: id, Valid: true}
+
+	period, err := h.queries.GetPayrollPeriodByID(ctx, pgID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			respondError(w, http.StatusNotFound, "periode penggajian tidak ditemukan")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "gagal mengambil periode penggajian")
+		return
+	}
+	if period.Status != "open" {
+		respondError(w, http.StatusConflict, service.ErrPeriodLocked.Error())
+		return
+	}
+
+	tx, err := h.pool.Begin(ctx)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memulai transaksi")
+		return
+	}
+	defer tx.Rollback(ctx)
+	qtx := h.queries.WithTx(tx)
+
+	results, err := service.RefreshPeriodDeductions(ctx, qtx, period)
+	if err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal memperbarui potongan")
+		return
+	}
+
+	changed := make([]service.LineRefreshResult, 0)
+	unreviewed := 0
+	for _, res := range results {
+		if res.Changed() {
+			changed = append(changed, res)
+		}
+		if res.Unreviewed {
+			unreviewed++
+		}
+	}
+
+	_ = service.LogActivity(ctx, qtx, service.LogParams{
+		UserID:      middleware.UserIDFromCtx(ctx),
+		Username:    middleware.UsernameFromCtx(ctx),
+		Action:      "UPDATE",
+		EntityType:  "payroll_period",
+		EntityID:    id,
+		Description: fmt.Sprintf("Memperbarui potongan kehadiran/libur periode %s: %d dari %d baris berubah, %d review dibuka kembali", period.PeriodMonth.Time.Format("2006-01"), len(changed), len(results), unreviewed),
+	})
+
+	if err := tx.Commit(ctx); err != nil {
+		respondError(w, http.StatusInternalServerError, "gagal menyimpan data")
+		return
+	}
+
+	respondJSON(w, http.StatusOK, map[string]any{
+		"checked":    len(results),
+		"changed":    changed,
+		"unreviewed": unreviewed,
+	})
+}
+
 // ReviewAll — POST /api/hr/payroll/periods/{id}/review-all (marks reviewed, no recompute)
 func (h *PayrollHandler) ReviewAll(w http.ResponseWriter, r *http.Request) {
 	id, err := parseUUID(chi.URLParam(r, "id"))

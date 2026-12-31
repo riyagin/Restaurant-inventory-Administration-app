@@ -1189,6 +1189,116 @@ func (q *Queries) ListPayrollLinesForPeriod(ctx context.Context, arg *ListPayrol
 	return items, nil
 }
 
+const listPayrollLinesForRefresh = `-- name: ListPayrollLinesForRefresh :many
+SELECT l.id, l.payroll_period_id, l.employee_id, l.wage_structure_id, l.base_salary, l.daily_rate, l.overtime_days, l.public_holiday_days, l.overtime_amount, l.public_holiday_amount, l.allowance_total, l.bonus_total, l.component_deduction_total, l.kasbon_deduction, l.unpaid_leave_days, l.unpaid_leave_deduction, l.gross_pay, l.net_pay, l.performance_score, l.reviewed, l.reviewed_by, l.reviewed_at, l.review_note, l.overtime_hours, l.overtime_hourly_rate, l.overtime_hourly_amount, l.half_day_hours, l.half_day_deduction, l.attendance_cut_minutes, l.attendance_cut_deduction, l.performance_grade, l.grade_pay_percent, l.public_holiday_rate, l.alpha_unpaid_days, l.alpha_deduction, l.probation_days, e.full_name AS employee_name, e.branch_id
+FROM payroll_lines l
+JOIN employees e ON e.id = l.employee_id
+WHERE l.payroll_period_id = $1
+ORDER BY e.full_name
+`
+
+type ListPayrollLinesForRefreshRow struct {
+	ID                      pgtype.UUID        `json:"id"`
+	PayrollPeriodID         pgtype.UUID        `json:"payroll_period_id"`
+	EmployeeID              pgtype.UUID        `json:"employee_id"`
+	WageStructureID         pgtype.UUID        `json:"wage_structure_id"`
+	BaseSalary              int64              `json:"base_salary"`
+	DailyRate               int64              `json:"daily_rate"`
+	OvertimeDays            pgtype.Numeric     `json:"overtime_days"`
+	PublicHolidayDays       pgtype.Numeric     `json:"public_holiday_days"`
+	OvertimeAmount          int64              `json:"overtime_amount"`
+	PublicHolidayAmount     int64              `json:"public_holiday_amount"`
+	AllowanceTotal          int64              `json:"allowance_total"`
+	BonusTotal              int64              `json:"bonus_total"`
+	ComponentDeductionTotal int64              `json:"component_deduction_total"`
+	KasbonDeduction         int64              `json:"kasbon_deduction"`
+	UnpaidLeaveDays         int32              `json:"unpaid_leave_days"`
+	UnpaidLeaveDeduction    int64              `json:"unpaid_leave_deduction"`
+	GrossPay                int64              `json:"gross_pay"`
+	NetPay                  int64              `json:"net_pay"`
+	PerformanceScore        pgtype.Int4        `json:"performance_score"`
+	Reviewed                bool               `json:"reviewed"`
+	ReviewedBy              pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt              pgtype.Timestamptz `json:"reviewed_at"`
+	ReviewNote              pgtype.Text        `json:"review_note"`
+	OvertimeHours           pgtype.Numeric     `json:"overtime_hours"`
+	OvertimeHourlyRate      int64              `json:"overtime_hourly_rate"`
+	OvertimeHourlyAmount    int64              `json:"overtime_hourly_amount"`
+	HalfDayHours            pgtype.Numeric     `json:"half_day_hours"`
+	HalfDayDeduction        int64              `json:"half_day_deduction"`
+	AttendanceCutMinutes    int32              `json:"attendance_cut_minutes"`
+	AttendanceCutDeduction  int64              `json:"attendance_cut_deduction"`
+	PerformanceGrade        pgtype.Text        `json:"performance_grade"`
+	GradePayPercent         pgtype.Int4        `json:"grade_pay_percent"`
+	PublicHolidayRate       int64              `json:"public_holiday_rate"`
+	AlphaUnpaidDays         int32              `json:"alpha_unpaid_days"`
+	AlphaDeduction          int64              `json:"alpha_deduction"`
+	ProbationDays           int32              `json:"probation_days"`
+	EmployeeName            string             `json:"employee_name"`
+	BranchID                pgtype.UUID        `json:"branch_id"`
+}
+
+// Every line of a period with the employee's name and branch, for re-deriving
+// the attendance/leave deductions from the current records.
+func (q *Queries) ListPayrollLinesForRefresh(ctx context.Context, payrollPeriodID pgtype.UUID) ([]*ListPayrollLinesForRefreshRow, error) {
+	rows, err := q.db.Query(ctx, listPayrollLinesForRefresh, payrollPeriodID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []*ListPayrollLinesForRefreshRow
+	for rows.Next() {
+		var i ListPayrollLinesForRefreshRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.PayrollPeriodID,
+			&i.EmployeeID,
+			&i.WageStructureID,
+			&i.BaseSalary,
+			&i.DailyRate,
+			&i.OvertimeDays,
+			&i.PublicHolidayDays,
+			&i.OvertimeAmount,
+			&i.PublicHolidayAmount,
+			&i.AllowanceTotal,
+			&i.BonusTotal,
+			&i.ComponentDeductionTotal,
+			&i.KasbonDeduction,
+			&i.UnpaidLeaveDays,
+			&i.UnpaidLeaveDeduction,
+			&i.GrossPay,
+			&i.NetPay,
+			&i.PerformanceScore,
+			&i.Reviewed,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.ReviewNote,
+			&i.OvertimeHours,
+			&i.OvertimeHourlyRate,
+			&i.OvertimeHourlyAmount,
+			&i.HalfDayHours,
+			&i.HalfDayDeduction,
+			&i.AttendanceCutMinutes,
+			&i.AttendanceCutDeduction,
+			&i.PerformanceGrade,
+			&i.GradePayPercent,
+			&i.PublicHolidayRate,
+			&i.AlphaUnpaidDays,
+			&i.AlphaDeduction,
+			&i.ProbationDays,
+			&i.EmployeeName,
+			&i.BranchID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, &i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPayrollPeriods = `-- name: ListPayrollPeriods :many
 SELECT
     p.id, p.period_month, p.start_date, p.end_date, p.status, p.created_by,
@@ -1441,6 +1551,65 @@ func (q *Queries) UpdatePayrollLineComponentAmount(ctx context.Context, arg *Upd
 	return err
 }
 
+const updatePayrollLineDeductions = `-- name: UpdatePayrollLineDeductions :exec
+UPDATE payroll_lines
+SET overtime_amount          = $1,
+    overtime_hourly_amount   = $2,
+    public_holiday_amount    = $3,
+    gross_pay                = $4,
+    unpaid_leave_days        = $5,
+    unpaid_leave_deduction   = $6,
+    alpha_unpaid_days        = $7,
+    alpha_deduction          = $8,
+    half_day_hours           = $9,
+    half_day_deduction       = $10,
+    attendance_cut_minutes   = $11,
+    attendance_cut_deduction = $12,
+    net_pay                  = $13
+WHERE id = $14
+`
+
+type UpdatePayrollLineDeductionsParams struct {
+	OvertimeAmount         int64          `json:"overtime_amount"`
+	OvertimeHourlyAmount   int64          `json:"overtime_hourly_amount"`
+	PublicHolidayAmount    int64          `json:"public_holiday_amount"`
+	GrossPay               int64          `json:"gross_pay"`
+	UnpaidLeaveDays        int32          `json:"unpaid_leave_days"`
+	UnpaidLeaveDeduction   int64          `json:"unpaid_leave_deduction"`
+	AlphaUnpaidDays        int32          `json:"alpha_unpaid_days"`
+	AlphaDeduction         int64          `json:"alpha_deduction"`
+	HalfDayHours           pgtype.Numeric `json:"half_day_hours"`
+	HalfDayDeduction       int64          `json:"half_day_deduction"`
+	AttendanceCutMinutes   int32          `json:"attendance_cut_minutes"`
+	AttendanceCutDeduction int64          `json:"attendance_cut_deduction"`
+	NetPay                 int64          `json:"net_pay"`
+	ID                     pgtype.UUID    `json:"id"`
+}
+
+// Re-derived attendance/leave deductions plus the amounts CalcLine derives
+// from the line's own inputs (see service.RefreshPeriodDeductions). The
+// reviewer-entered inputs (overtime days/hours, holiday days, bonus/allowance)
+// are left as they are.
+func (q *Queries) UpdatePayrollLineDeductions(ctx context.Context, arg *UpdatePayrollLineDeductionsParams) error {
+	_, err := q.db.Exec(ctx, updatePayrollLineDeductions,
+		arg.OvertimeAmount,
+		arg.OvertimeHourlyAmount,
+		arg.PublicHolidayAmount,
+		arg.GrossPay,
+		arg.UnpaidLeaveDays,
+		arg.UnpaidLeaveDeduction,
+		arg.AlphaUnpaidDays,
+		arg.AlphaDeduction,
+		arg.HalfDayHours,
+		arg.HalfDayDeduction,
+		arg.AttendanceCutMinutes,
+		arg.AttendanceCutDeduction,
+		arg.NetPay,
+		arg.ID,
+	)
+	return err
+}
+
 const updatePayrollLineReview = `-- name: UpdatePayrollLineReview :one
 UPDATE payroll_lines
 SET overtime_days = $1, public_holiday_days = $2,
@@ -1551,6 +1720,22 @@ func (q *Queries) UpdatePayrollLineTotals(ctx context.Context, arg *UpdatePayrol
 		arg.ID,
 	)
 	return err
+}
+
+const updatePayrollOvertimeMultiplier = `-- name: UpdatePayrollOvertimeMultiplier :one
+INSERT INTO payroll_settings (id, overtime_multiplier)
+VALUES (1, $1)
+ON CONFLICT (id) DO UPDATE SET overtime_multiplier = EXCLUDED.overtime_multiplier
+RETURNING id, overtime_multiplier, holiday_multiplier
+`
+
+// Upsert: the singleton is seeded by migration 012, but a missing row must not
+// make the save silently do nothing.
+func (q *Queries) UpdatePayrollOvertimeMultiplier(ctx context.Context, overtimeMultiplier pgtype.Numeric) (*PayrollSetting, error) {
+	row := q.db.QueryRow(ctx, updatePayrollOvertimeMultiplier, overtimeMultiplier)
+	var i PayrollSetting
+	err := row.Scan(&i.ID, &i.OvertimeMultiplier, &i.HolidayMultiplier)
+	return &i, err
 }
 
 const upsertPayrollPosting = `-- name: UpsertPayrollPosting :exec

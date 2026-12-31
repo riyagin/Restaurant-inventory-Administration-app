@@ -544,6 +544,8 @@ export const savePerformanceGrades = (grades) => api.put('/hr/performance-grades
 // Kebijakan HRD settings: payroll cut-off day.
 export const getPolicySettings  = ()     => api.get('/hr/policy-settings');
 export const savePolicySettings = (data) => api.put('/hr/policy-settings', data);
+export const getPayrollSettings  = ()     => api.get('/hr/payroll-settings');
+export const savePayrollSettings = (data) => api.put('/hr/payroll-settings', data);
 // Policy registry (Aturan Kebijakan): every HR business policy defined in code,
 // with its on/off switch, parameters and per-rule mode (enforce | warn | off).
 export const getHRPolicies  = ()             => api.get('/hr/policies');
@@ -770,6 +772,8 @@ export const unreviewPayrollLine = (lineId) => api.post(`/hr/payroll/lines/${lin
 export const getPayrollLineAttendanceCuts = (lineId) => api.get(`/hr/payroll/lines/${lineId}/attendance-cuts`);
 export const simulateAttendanceCut = (data) => api.post('/hr/payroll/attendance-cut/simulate', data);
 export const regeneratePayrollLine = (id, employeeId) => api.post(`/hr/payroll/periods/${id}/regenerate-line/${employeeId}`);
+// Re-derives every line's leave/Alpha/half-day/late-early deductions from the current records.
+export const refreshPayrollDeductions = (id) => api.post(`/hr/payroll/periods/${id}/refresh-deductions`);
 export const reviewAllPayrollLines = (id) => api.post(`/hr/payroll/periods/${id}/review-all`);
 export const closePayrollPeriod  = (id) => api.post(`/hr/payroll/periods/${id}/close`);
 export const markPayrollPeriodPaid = (id) => api.post(`/hr/payroll/periods/${id}/mark-paid`);

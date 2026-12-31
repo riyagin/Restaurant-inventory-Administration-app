@@ -179,7 +179,7 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                 <p style={{ fontSize: 11, color: '#9aa', margin: '2px 0 10px' }}>
                   Diisi manual — tidak dihitung otomatis dari jam absensi.
                 </p>
-                <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Hari Libur Nasional (masuk kerja)</label>
+                <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }} title="Dibayar seperti hari biasa; uang makan hari itu 2× dan diberikan tunai, tidak masuk gaji bulanan">Hari Libur Nasional (masuk kerja) — uang makan 2×, tunai</label>
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
                   <input type="number" step="0.5" min="0" value={holidayDays} disabled={!editable}
                     onChange={(e) => setHolidayDays(e.target.value)}
@@ -274,7 +274,6 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Gaji Pokok</span><span>{fmtIDR(line.base_salary)}</span></div>
                   {live.overtimeAmt > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Lembur Harian</span><span>{fmtIDR(live.overtimeAmt)}</span></div>}
                   {live.overtimeHourlyAmt > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Lembur Jam</span><span>{fmtIDR(live.overtimeHourlyAmt)}</span></div>}
-                  {live.holidayAmt > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Libur Nasional</span><span>{fmtIDR(live.holidayAmt)}</span></div>}
                 </div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: live ? '1px solid #e0e3ea' : 'none', paddingTop: live ? 6 : 0 }}>
@@ -301,6 +300,12 @@ export function ReviewDrawer({ lineId, locked, onClose, onSaved }) {
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 12, color: '#889' }}>
                   <span>Dibayar harian tunai (di luar transfer)</span>
                   <span>{fmtIDR(live.dailyPaidTotal)}</span>
+                </div>
+              )}
+              {live && live.holidayAmt > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 2, fontSize: 12, color: '#889' }}>
+                  <span>— termasuk tambahan uang makan Libur Nasional ({Number(holidayDays) || 0} hari)</span>
+                  <span>{fmtIDR(live.holidayAmt)}</span>
                 </div>
               )}
             </div>

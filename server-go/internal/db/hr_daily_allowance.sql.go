@@ -13,11 +13,12 @@ import (
 
 const listDailyAllowanceByBranchForPeriod = `-- name: ListDailyAllowanceByBranchForPeriod :many
 SELECT e.branch_id, b.name AS branch_name,
-       COALESCE(SUM(plc.amount), 0)::bigint AS total
+       (COALESCE(SUM(pl.public_holiday_amount), 0)
+        + COALESCE(SUM((SELECT SUM(plc.amount) FROM payroll_line_components plc
+                        WHERE plc.payroll_line_id = pl.id AND plc.type = 'daily_allowance')), 0))::bigint AS total
 FROM payroll_lines pl
 JOIN employees e ON e.id = pl.employee_id
 LEFT JOIN branches b ON b.id = e.branch_id
-JOIN payroll_line_components plc ON plc.payroll_line_id = pl.id AND plc.type = 'daily_allowance'
 WHERE pl.payroll_period_id = $1
 GROUP BY e.branch_id, b.name
 ORDER BY b.name
@@ -29,8 +30,10 @@ type ListDailyAllowanceByBranchForPeriodRow struct {
 	Total      int64       `json:"total"`
 }
 
-// The uang makan (daily_allowance components) snapshotted on a payroll
-// period's lines, summed per branch: the month's expense for that cash.
+// The uang makan handed out in cash during a payroll period, summed per
+// branch: the daily_allowance components snapshotted on its lines plus the
+// extra uang makan for holidays worked (payroll_lines.public_holiday_amount).
+// The month's expense for that cash.
 func (q *Queries) ListDailyAllowanceByBranchForPeriod(ctx context.Context, payrollPeriodID pgtype.UUID) ([]*ListDailyAllowanceByBranchForPeriodRow, error) {
 	rows, err := q.db.Query(ctx, listDailyAllowanceByBranchForPeriod, payrollPeriodID)
 	if err != nil {

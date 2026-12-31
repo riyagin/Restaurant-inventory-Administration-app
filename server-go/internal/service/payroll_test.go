@@ -8,8 +8,9 @@ import (
 func TestCalcLineMultipliersAndRounding(t *testing.T) {
 	// daily_rate 100_000, 1.5 overtime multiplier, 2 overtime days:
 	//   2 × 100000 × 1.5 = 300000 (exact)
-	// holiday 1 day × uang makan 25000 × 2.0 = 50000 (Insentif Libur Nasional
-	// is 2× the daily uang makan, not the daily wage).
+	// holiday 1 day, uang makan 25000, 2.0 multiplier: the day's uang makan is
+	// doubled, so the extra cash is 1 × 25000 × (2 − 1) = 25000. A holiday pays
+	// a normal day's wage, and the uang makan is paid in cash outside payroll.
 	r := CalcLine(CalcLineInput{
 		BaseSalary:         5_000_000,
 		DailyRate:          100_000,
@@ -22,15 +23,15 @@ func TestCalcLineMultipliersAndRounding(t *testing.T) {
 	if r.OvertimeAmount != 300_000 {
 		t.Errorf("overtime_amount = %d, want 300000", r.OvertimeAmount)
 	}
-	if r.PublicHolidayAmount != 50_000 {
-		t.Errorf("public_holiday_amount = %d, want 50000", r.PublicHolidayAmount)
+	if r.PublicHolidayAmount != 25_000 {
+		t.Errorf("public_holiday_amount = %d, want 25000", r.PublicHolidayAmount)
 	}
-	// gross = 5_000_000 + 0 + 0 + 300_000 + 50_000 = 5_350_000
-	if r.GrossPay != 5_350_000 {
-		t.Errorf("gross_pay = %d, want 5350000", r.GrossPay)
+	// gross = 5_000_000 + 300_000 — the holiday uang makan stays out of it.
+	if r.GrossPay != 5_300_000 {
+		t.Errorf("gross_pay = %d, want 5300000", r.GrossPay)
 	}
-	if r.NetPay != 5_350_000 {
-		t.Errorf("net_pay = %d, want 5350000", r.NetPay)
+	if r.NetPay != 5_300_000 {
+		t.Errorf("net_pay = %d, want 5300000", r.NetPay)
 	}
 }
 
@@ -46,14 +47,12 @@ func TestCalcLineHalfUpRounding(t *testing.T) {
 		t.Errorf("half-up overtime = %d, want 25000", r.OvertimeAmount)
 	}
 
-	// daily_rate 100_000, 0.255 holiday days, 2.0 multiplier:
-	//   0.255 × 100000 × 2 = 51000 (exact). Use a value that lands on .5 exactly:
-	//   1.5 days × 1 × 1.0 multiplier → daily 1, 1.5 → 1.5 → round to 2.
+	// Holiday extra lands on .5 exactly: 1.5 days × 1 × (2 − 1) = 1.5 → 2.
 	r2 := CalcLine(CalcLineInput{
 		DailyRate:          1,
 		PublicHolidayDays:  1.5,
 		PublicHolidayRate:  1,
-		HolidayMultiplier:  1.0,
+		HolidayMultiplier:  2.0,
 		OvertimeMultiplier: 1.0,
 	})
 	if r2.PublicHolidayAmount != 2 {
@@ -77,20 +76,20 @@ func TestCalcLineNetWithAllDeductions(t *testing.T) {
 		UnpaidLeaveDeduction:    160_000, // 1 day × 160000
 	})
 	// overtime = 1 × 160000 × 1.5 = 240000
-	// holiday  = 1 × 160000 × 2.0 = 320000
+	// holiday  = 1 × 160000 × (2 − 1) = 160000, paid in cash: not in gross
 	if r.OvertimeAmount != 240_000 {
 		t.Errorf("overtime = %d, want 240000", r.OvertimeAmount)
 	}
-	if r.PublicHolidayAmount != 320_000 {
-		t.Errorf("holiday = %d, want 320000", r.PublicHolidayAmount)
+	if r.PublicHolidayAmount != 160_000 {
+		t.Errorf("holiday = %d, want 160000", r.PublicHolidayAmount)
 	}
-	// gross = 4_000_000 + 500_000 + 300_000 + 240_000 + 320_000 = 5_360_000
-	if r.GrossPay != 5_360_000 {
-		t.Errorf("gross = %d, want 5360000", r.GrossPay)
+	// gross = 4_000_000 + 500_000 + 300_000 + 240_000 = 5_040_000
+	if r.GrossPay != 5_040_000 {
+		t.Errorf("gross = %d, want 5040000", r.GrossPay)
 	}
-	// net = 5_360_000 − 150_000 − 400_000 − 160_000 = 4_650_000
-	if r.NetPay != 4_650_000 {
-		t.Errorf("net = %d, want 4650000", r.NetPay)
+	// net = 5_040_000 − 150_000 − 400_000 − 160_000 = 4_330_000
+	if r.NetPay != 4_330_000 {
+		t.Errorf("net = %d, want 4330000", r.NetPay)
 	}
 }
 
@@ -162,3 +161,12 @@ func TestEffectiveComponentAmount(t *testing.T) {
 	}
 }
 
+// A multiplier of 1 or less means no extra uang makan on a holiday.
+func TestHolidayMealExtraNoExtraAtOrBelowOne(t *testing.T) {
+	if got := HolidayMealExtra(3, 25_000, 1.0); got != 0 {
+		t.Errorf("multiplier 1 → %d, want 0", got)
+	}
+	if got := HolidayMealExtra(3, 25_000, 0); got != 0 {
+		t.Errorf("multiplier 0 → %d, want 0", got)
+	}
+}

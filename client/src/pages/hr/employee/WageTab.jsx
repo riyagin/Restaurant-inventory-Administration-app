@@ -1,4 +1,5 @@
 import { useEffect, useState, Fragment } from 'react';
+import { Link } from 'react-router-dom';
 import { getEmployeeWage, getEmployeeWageHistory, createEmployeeWage, getWageComponents, getPositionWageTemplate } from '../../../api';
 import CurrencyInput from '../../../components/CurrencyInput';
 import { todayWIB } from '../../../time';
@@ -65,6 +66,47 @@ function ComponentRows({ components }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+const fmtX = (v) => `${Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 })}×`;
+const fmtHours = (v) => Number(v).toLocaleString('id-ID', { maximumFractionDigits: 2 });
+
+// The employee's overtime rate as payroll prices it today (GET …/wage → overtime,
+// built from the same helpers as payroll generation).
+function OvertimeFormula({ ot }) {
+  const row = { display: 'grid', gridTemplateColumns: '150px 1fr auto', gap: '0.75rem', padding: '3px 0', alignItems: 'baseline' };
+  return (
+    <div style={{ marginTop: '0.75rem', padding: '0.75rem 1rem', background: '#fff8ef', border: '1px solid #f4dfc2', borderRadius: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600, marginBottom: 6 }}>
+        <span>Lembur</span>
+        <Link to="/hr/overtime-settings" style={{ fontSize: '0.78rem', fontWeight: 400 }}>Pengali {fmtX(ot.multiplier)} · ubah</Link>
+      </div>
+      <div style={{ fontSize: '0.85rem' }}>
+        <div style={row}>
+          <span style={{ color: '#667' }}>Tarif per jam</span>
+          <span>
+            {fmtIDR(ot.daily_rate)} ÷ {fmtHours(ot.standard_hours)} jam
+            <span style={{ color: '#8a93a6' }}> (jam kerja{ot.branch_name ? ` ${ot.branch_name}` : ''} {ot.work_start}–{ot.work_end})</span>
+          </span>
+          <span style={{ textAlign: 'right' }}>{fmtIDR(ot.hourly_rate)}</span>
+        </div>
+        <div style={row}>
+          <span style={{ color: '#667' }}>Lembur per jam</span>
+          <span>{fmtIDR(ot.hourly_rate)} × {fmtX(ot.multiplier)}</span>
+          <span style={{ textAlign: 'right', fontWeight: 600 }}>{fmtIDR(ot.per_hour_pay)}</span>
+        </div>
+        <div style={row}>
+          <span style={{ color: '#667' }}>Lembur per hari</span>
+          <span>{fmtIDR(ot.daily_rate)} × {fmtX(ot.multiplier)}</span>
+          <span style={{ textAlign: 'right', fontWeight: 600 }}>{fmtIDR(ot.per_day_pay)}</span>
+        </div>
+      </div>
+      <div style={{ fontSize: '0.75rem', color: '#667', marginTop: 6 }}>
+        Dibayar lewat penggajian: jam lembur × tarif per jam × pengali (dari pengajuan lembur yang disetujui), ditambah
+        hari lembur × tarif harian × pengali (diisi saat review). Dibulatkan sekali pada total baris gaji.
+      </div>
+    </div>
   );
 }
 
@@ -227,6 +269,7 @@ export function WageTab({ employeeId, editable, isContract, positionId, position
                 <strong>THR (Tunjangan Hari Raya):</strong> Karyawan kontrak (PKWT) tidak menerima THR.
               </div>
             )}
+            {current.overtime && <OvertimeFormula ot={current.overtime} />}
           </>
         )}
       </div>

@@ -147,9 +147,10 @@ func (h *PayrollHandler) ApplyBonus(w http.ResponseWriter, r *http.Request) {
 				bonusTotal += c.Amount
 			}
 		}
+		// public_holiday_amount is uang makan paid in cash: not part of gross.
 		grossPay := line.BaseSalary + line.AllowanceTotal + bonusTotal +
-			line.OvertimeAmount + line.OvertimeHourlyAmount + line.PublicHolidayAmount
-		netPay := grossPay - line.ComponentDeductionTotal - line.KasbonDeduction - line.UnpaidLeaveDeduction - line.HalfDayDeduction - line.AttendanceCutDeduction
+			line.OvertimeAmount + line.OvertimeHourlyAmount
+		netPay := service.NetPay(grossPay, line.ComponentDeductionTotal, line.KasbonDeduction, line.UnpaidLeaveDeduction, line.HalfDayDeduction, line.AttendanceCutDeduction)
 		if err := qtx.UpdatePayrollLineTotals(ctx, &db.UpdatePayrollLineTotalsParams{
 			BonusTotal: bonusTotal,
 			GrossPay:   grossPay,

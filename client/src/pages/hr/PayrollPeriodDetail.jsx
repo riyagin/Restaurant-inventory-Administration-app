@@ -1,13 +1,22 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import * as XLSX from 'xlsx-js-style';
-import { getPayrollPeriod, getPayrollLines, reviewAllPayrollLines, closePayrollPeriod, markPayrollPeriodPaid, getPositions, getBranches, downloadPayslip, downloadPeriodPayslips, getEmployee, retryPayrollPosting } from '../../api';
+import { getPayrollPeriod, getPayrollLines, reviewAllPayrollLines, closePayrollPeriod, markPayrollPeriodPaid, getPositions, getBranches, downloadPayslip, downloadPeriodPayslips, getEmployee, retryPayrollPosting, refreshPayrollDeductions } from '../../api';
 import { fmtIDR } from '../../format';
 import { AccountingStatus, GradeBadge, ScoreBadge, SortableTh } from './payroll/Badges';
 import { AttendanceCutModal } from './payroll/AttendanceCutModal';
 import { BonusDistributionModal } from './payroll/BonusDistributionModal';
 import { ReviewDrawer } from './payroll/ReviewDrawer';
 import { SORT_COLUMNS, STATUS_LABELS, classifyBank, fmtMonth, numVal, saveBlob, sortLines } from './payroll/shared';
+
+// Alpha days on a Saturday/Sunday cost 2× the daily rate, so "10 hari" can be
+// charged as 14 days' pay. Show the charged count when it differs.
+function alphaWeightNote(l) {
+  const rate = numVal(l.daily_rate);
+  if (!rate) return '';
+  const charged = Math.round(numVal(l.alpha_deduction) / rate);
+  return charged !== Number(l.alpha_unpaid_days) ? ` (dihitung ${charged}× upah harian, Sabtu/Minggu 2×)` : '';
+}
 
 export default function PayrollPeriodDetail() {
   const { id } = useParams();
@@ -19,6 +28,8 @@ export default function PayrollPeriodDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Result of the last "Perbarui Potongan": { checked, changed: [...], unreviewed }.
+  const [refreshResult, setRefreshResult] = useState(null);
 
   const [q, setQ] = useState('');
   const [positionId, setPositionId] = useState('');
@@ -132,6 +143,20 @@ export default function PayrollPeriodDetail() {
     try { await reviewAllPayrollLines(id); await refreshAll(); }
     catch (err) { setError(err?.response?.data?.error || 'Gagal mereview semua baris'); }
     finally { setBusy(false); }
+  };
+
+  const doRefreshDeductions = async () => {
+    if (!window.confirm('Hitung ulang potongan libur, alpha, setengah hari, dan telat/pulang awal semua baris dari data kehadiran terbaru? Lembur, bonus, dan tunjangan hasil review tidak berubah. Baris yang sudah direview dan gaji bersihnya berubah akan dibuka kembali untuk direview.')) return;
+    setBusy(true); setError(''); setRefreshResult(null);
+    try {
+      const { data } = await refreshPayrollDeductions(id);
+      setRefreshResult(data);
+      await refreshAll();
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Gagal memperbarui potongan');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const downloadablePayslips = period && (period.status === 'closed' || period.status === 'paid');
@@ -301,6 +326,13 @@ export default function PayrollPeriodDetail() {
             </button>
           )}
           {period.status === 'open' && (
+            <button onClick={doRefreshDeductions} disabled={busy}
+              title="Hitung ulang potongan dari data kehadiran & libur terbaru (mis. pulang awal yang sudah dimaafkan, koreksi alpha)"
+              style={{ background: '#fff', color: '#1967d2', border: '1px solid #1967d2', borderRadius: 8, padding: '10px 16px', fontWeight: 600, cursor: 'pointer' }}>
+              {busy ? 'Memproses…' : 'Perbarui Potongan'}
+            </button>
+          )}
+          {period.status === 'open' && (
             <button onClick={() => setShowBonusModal(true)} disabled={busy}
               style={{ background: '#fff', color: '#e37400', border: '1px solid #e37400', borderRadius: 8, padding: '10px 16px', fontWeight: 600, cursor: 'pointer' }}>
               Distribusi Bonus
@@ -328,6 +360,30 @@ export default function PayrollPeriodDetail() {
           )}
         </div>
       </div>
+
+      {refreshResult && (
+        <div style={{ background: '#e8f0fe', color: '#174ea6', padding: 12, borderRadius: 8, marginBottom: 12, position: 'relative' }}>
+          <button onClick={() => setRefreshResult(null)} aria-label="Tutup"
+            style={{ position: 'absolute', top: 6, right: 10, background: 'none', border: 0, fontSize: 18, cursor: 'pointer', color: '#174ea6' }}>×</button>
+          {refreshResult.changed.length === 0 ? (
+            <>Potongan sudah sesuai data terbaru — {refreshResult.checked} baris diperiksa, tidak ada yang berubah.</>
+          ) : (
+            <>
+              <strong>{refreshResult.changed.length} dari {refreshResult.checked} baris diperbarui</strong>
+              {refreshResult.unreviewed > 0 && <> · {refreshResult.unreviewed} review dibuka kembali</>}
+              <ul style={{ margin: '6px 0 0', paddingLeft: 20 }}>
+                {refreshResult.changed.map((c) => (
+                  <li key={c.line_id}>
+                    {c.employee_name}: {fmtIDR(c.net_before)} → <strong>{fmtIDR(c.net_after)}</strong>
+                    {' '}({c.net_after > c.net_before ? '+' : '−'}{fmtIDR(Math.abs(c.net_after - c.net_before))})
+                    {c.unreviewed && <span style={{ color: '#b26a00' }}> · perlu review ulang</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
 
       {error && <div style={{ background: '#fce8e6', color: '#c5221f', padding: 12, borderRadius: 8, marginBottom: 12 }}>{error}</div>}
 
@@ -390,13 +446,13 @@ export default function PayrollPeriodDetail() {
                 </td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(l.allowance_total)}</td>
                 <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(l.bonus_total)}</td>
-                <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount) + numVal(l.public_holiday_amount))}</td>
+                <td style={{ padding: 10, textAlign: 'right' }}>{fmtIDR(numVal(l.overtime_amount) + numVal(l.overtime_hourly_amount))}</td>
                 <td style={{ padding: 10, textAlign: 'right', color: '#c5221f' }}>{fmtIDR(l.kasbon_deduction)}</td>
                 <td style={{ padding: 10, textAlign: 'right', color: '#c5221f' }}>
                   {fmtIDR(l.unpaid_leave_deduction)}
                   {numVal(l.alpha_deduction) > 0 && (
                     <div style={{ fontSize: '0.74rem' }} title="Alpha yang tidak tertutup jatah libur">
-                      alpha {l.alpha_unpaid_days} hari: {fmtIDR(l.alpha_deduction)}
+                      alpha {l.alpha_unpaid_days} hari{alphaWeightNote(l)}: {fmtIDR(l.alpha_deduction)}
                     </div>
                   )}
                 </td>

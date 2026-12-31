@@ -61,6 +61,7 @@ import EmployeeDetail from './pages/hr/EmployeeDetail';
 import Positions from './pages/hr/Positions';
 import PositionWageTemplates from './pages/hr/PositionWageTemplates';
 import WageComponents from './pages/hr/WageComponents';
+import OvertimeSettings from './pages/hr/OvertimeSettings';
 import HRImport from './pages/hr/HRImport';
 import AttendanceDashboard from './pages/hr/AttendanceDashboard';
 import FingerprintImport from './pages/hr/FingerprintImport';
@@ -264,6 +265,7 @@ const HR_GROUPS = [
     ['/hr/positions', 'Jabatan'],
     ['/hr/wage-components', 'Komponen Gaji & Grade'],
     ['/hr/wage-templates', 'Template Gaji Jabatan'],
+    ['/hr/overtime-settings', 'Pengaturan Lembur'],
     ['/hr/attendance/settings', 'Pengaturan Absensi'],
     ['/hr/performance/policies', 'Kebijakan Kinerja'],
     ['/hr/policies', 'Aturan Kebijakan'],
@@ -612,6 +614,7 @@ export default function App() {
                 <Route path="/hr/positions" element={<RequireHR><Positions /></RequireHR>} />
                 <Route path="/hr/wage-templates" element={<RequireHR><PositionWageTemplates /></RequireHR>} />
                 <Route path="/hr/wage-components" element={<RequireHR><WageComponents /></RequireHR>} />
+                <Route path="/hr/overtime-settings" element={<RequireHR><OvertimeSettings /></RequireHR>} />
                 <Route path="/hr/attendance" element={<AttendanceDashboard />} />
                 <Route path="/hr/attendance/corrections" element={<RequireBranchHR><AttendanceCorrections /></RequireBranchHR>} />
                 <Route path="/hr/attendance/manage" element={<RequireBranchHR><AttendanceManagement /></RequireBranchHR>} />

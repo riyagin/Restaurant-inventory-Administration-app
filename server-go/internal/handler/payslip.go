@@ -159,9 +159,11 @@ func (h *PayslipHandler) buildPayslipData(r *http.Request, lineID pgtype.UUID) (
 			Amount: line.OvertimeHourlyAmount,
 		})
 	}
+	// Holidays worked pay a normal day; their uang makan is doubled and the
+	// extra is handed out in cash on the day, so it sits with the cash items.
 	if line.PublicHolidayAmount != 0 {
-		earnings = append(earnings, service.PayslipLineItem{
-			Label:  fmt.Sprintf("Hari Libur (%s hari)", trimDays(line.PublicHolidayDays)),
+		dailyPaid = append(dailyPaid, service.PayslipLineItem{
+			Label:  fmt.Sprintf("Uang Makan Libur Nasional — tambahan (%s hari)", trimDays(line.PublicHolidayDays)),
 			Amount: line.PublicHolidayAmount,
 		})
 	}

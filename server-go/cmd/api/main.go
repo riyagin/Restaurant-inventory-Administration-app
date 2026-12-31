@@ -647,6 +647,10 @@ func main() {
 			// Kebijakan HRD: payroll cut-off day + Kebijakan Kasbon conditions
 			r.Get("/api/hr/policy-settings", hrWagesHandler.GetPolicySettings)
 			r.Put("/api/hr/policy-settings", hrWagesHandler.SavePolicySettings)
+			// Overtime multiplier (payroll_settings): read by HR roles, changed by
+			// admin/manager — it moves every overtime payment.
+			r.Get("/api/hr/payroll-settings", hrWagesHandler.GetPayrollSettings)
+			r.With(appmiddleware.RequireAdminOrManager).Put("/api/hr/payroll-settings", hrWagesHandler.SavePayrollSettings)
 			// Policy registry (Aturan Kebijakan): HR policies' on/off, params, rule modes
 			r.Get("/api/hr/policies", hrPolicyHandler.List)
 			r.Get("/api/hr/policies/{code}", hrPolicyHandler.Get)
@@ -921,6 +925,7 @@ func main() {
 			r.Post("/api/hr/payroll/periods/{id}/mark-paid", payrollHandler.MarkPaid)
 			r.Post("/api/hr/payroll/periods/{id}/post-accounting", payrollHandler.RetryPosting)
 			r.Post("/api/hr/payroll/periods/{id}/review-all", payrollHandler.ReviewAll)
+			r.Post("/api/hr/payroll/periods/{id}/refresh-deductions", payrollHandler.RefreshDeductions)
 			r.Get("/api/hr/payroll/lines/{id}/review", payrollHandler.GetLineReview)
 			r.Post("/api/hr/payroll/lines/{id}/review", payrollHandler.ReviewLine)
 			r.Post("/api/hr/payroll/lines/{id}/unreview", payrollHandler.UnreviewLine)
